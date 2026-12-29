@@ -1,6 +1,5 @@
 plugins {
     id("java")
-    id("io.papermc.paperweight.userdev") version "2.0.0-beta.17"
     id("com.gradleup.shadow") version "9.3.0"
 }
 
@@ -9,8 +8,6 @@ version = "1.0-SNAPSHOT"
 
 repositories {
     mavenCentral()
-    mavenLocal()
-    gradlePluginPortal()
 
     maven("https://repo.papermc.io/repository/maven-public/")
     maven { url = uri("https://jitpack.io") }
@@ -19,7 +16,9 @@ repositories {
 }
 
 dependencies {
-    paperweight.paperDevBundle("1.21.4-R0.1-SNAPSHOT")
+    // The oldest supported version, API only: no server internals means one jar
+    // runs on every later version. Do not raise it to use newer API.
+    compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
 
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")
@@ -27,9 +26,10 @@ dependencies {
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.7")
     compileOnly("com.sk89q.worldedit:worldedit-bukkit:7.3.0")
 
+    // Gson and the SQLite driver ship with the server. The MongoDB driver is
+    // downloaded at startup by SizeChangeLoader; keep its version in sync.
     compileOnly("com.google.code.gson:gson:2.10.1")
     compileOnly("org.mongodb:mongodb-driver-sync:4.11.1")
-    compileOnly("org.xerial:sqlite-jdbc:3.47.1.0")
 
     compileOnly("me.clip:placeholderapi:2.11.6")
 
@@ -37,6 +37,9 @@ dependencies {
     implementation("org.bstats:bstats-bukkit:3.1.0")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
+    testImplementation("com.google.code.gson:gson:2.10.1")
+    testImplementation("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.47.1.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -68,5 +71,10 @@ tasks {
 
     processResources {
         filteringCharset = "UTF-8"
+        val pluginVersion = project.version.toString()
+        inputs.property("version", pluginVersion)
+        filesMatching("paper-plugin.yml") {
+            expand("version" to pluginVersion)
+        }
     }
 }

@@ -1,6 +1,8 @@
 package dev.anhuar.manager;
 
 import dev.anhuar.SizeChange;
+import dev.anhuar.util.Tasks;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -8,9 +10,8 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 //
 // The animation is a repeating task rather than a single spawnParticle call, is
 // keyed per player so it can be cancelled on quit, and re-reads the player's
-// location every tick so it follows them if they move.
+// location every frame so it follows them if they move.
 public class ParticleAnimator {
 
     public enum Style {
@@ -42,19 +43,26 @@ public class ParticleAnimator {
 
     private static final int DEFAULT_DURATION_TICKS = 50;
 
-    // HELIX: full double spiral redrawn every tick, rotating + pulsing.
+    // Redrawn every other tick: particles outlive the gap, so the shape looks the
+    // same for half the packets.
+    private static final int FRAME_TICKS = 2;
+
+    // How far the client is sent normal particles by vanilla.
+    private static final double VIEW_DISTANCE = 32.0;
+
+    // HELIX: full double spiral redrawn every frame, rotating + pulsing.
     private static final int HELIX_STRANDS = 2;
     private static final int HELIX_POINTS = 34;      // points per strand, bottom -> top
     private static final double HELIX_TURNS = 2.5;
     private static final double HELIX_SPIN_PER_TICK = 0.30;
 
-    // AURA: several full rings redrawn every tick at staggered heights.
+    // AURA: several full rings redrawn every frame at staggered heights.
     private static final int AURA_RINGS = 4;
     private static final int AURA_RING_POINTS = 22;
     private static final double AURA_SPIN_PER_TICK = 0.16;
 
     private final SizeChange plugin;
-    private final Map<UUID, BukkitTask> active = new ConcurrentHashMap<>();
+    private final Map<UUID, ScheduledTask> active = new ConcurrentHashMap<>();
 
     public ParticleAnimator(SizeChange plugin) {
         this.plugin = plugin;
@@ -82,56 +90,55 @@ public class ParticleAnimator {
         // player still gets something visible), while still tracking their size.
         double scale = Math.max(0.35, Math.min(4.0, targetSize));
 
-        BukkitTask task = new BukkitRunnable() {
-            int elapsed = 0;
-            boolean warned = false;
-
-            @Override
-            public void run() {
-                if (!player.isOnline() || elapsed >= duration) {
-                    active.remove(uuid);
-                    cancel();
-                    return;
-                }
-
-                Location base = player.getLocation();
-                World world = base.getWorld();
-                double progress = elapsed / (double) duration;
-                // 0 -> 1 -> 0 over the whole animation: the shape grows out of
-                // the player, holds, then draws back in instead of vanishing.
-                double envelope = Math.sin(Math.PI * Math.min(1.0, progress));
-
-                try {
-                    if (style == Style.HELIX) {
-                        drawHelix(world, base, particle, data, scale, envelope, elapsed);
-                    } else {
-                        drawAura(world, base, particle, data, scale, envelope, progress, elapsed);
-                    }
-                } catch (IllegalArgumentException e) {
-                    // A particle whose data requirement we couldn't satisfy. Warn
-                    // once and stop rather than throwing every tick.
-                    if (!warned) {
-                        warned = true;
-                        plugin.getLogger().warning("Particle '" + particle.name()
-                                + "' could not be drawn: " + e.getMessage());
-                    }
-                    active.remove(uuid);
-                    cancel();
-                    return;
-                }
-
-                elapsed++;
+        int[] elapsed = {0};
+        ScheduledTask animation = Tasks.repeat(plugin, player, FRAME_TICKS, task -> {
+            if (elapsed[0] >= duration || !drawFrame(player, particle, data, style, scale, elapsed[0], duration)) {
+                active.remove(uuid, task);
+                task.cancel();
+                return;
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+            elapsed[0] += FRAME_TICKS;
+        }, () -> active.remove(uuid));
 
-        active.put(uuid, task);
+        if (animation != null) {
+            active.put(uuid, animation);
+        }
     }
 
-    // The WHOLE double spiral, redrawn every tick (~68 points), rotating a little
+    // Returns false if this particle cannot be drawn.
+    private boolean drawFrame(Player player, Particle particle, Object data, Style style,
+                              double scale, int elapsed, int duration) {
+        Location base = player.getLocation();
+        // Looked up once per frame. The World.spawnParticle overloads without a
+        // receiver list scan every player in the world for every single point.
+        List<Player> viewers = List.copyOf(base.getNearbyPlayers(VIEW_DISTANCE));
+        if (viewers.isEmpty()) {
+            return true;
+        }
+
+        double progress = elapsed / (double) duration;
+        // 0 -> 1 -> 0: the shape grows out of the player, holds, then draws back in.
+        double envelope = Math.sin(Math.PI * progress);
+
+        try {
+            if (style == Style.HELIX) {
+                drawHelix(viewers, base, particle, data, scale, envelope, elapsed);
+            } else {
+                drawAura(viewers, base, particle, data, scale, envelope, progress, elapsed);
+            }
+            return true;
+        } catch (IllegalArgumentException e) {
+            // A particle whose data requirement we couldn't satisfy.
+            plugin.getLogger().warning("Particle '" + particle.name() + "' could not be drawn: " + e.getMessage());
+            return false;
+        }
+    }
+
+    // The WHOLE double spiral, redrawn every frame (~68 points), rotating a little
     // each tick and with its radius driven by `envelope` (grows out, holds,
     // draws back in). The per-point sin term pinches the radius at the feet and
     // head so it reads as a cocoon rather than a straight cylinder.
-    private void drawHelix(World world, Location base, Particle particle, Object data,
+    private void drawHelix(List<Player> viewers, Location base, Particle particle, Object data,
                            double scale, double envelope, int elapsed) {
         if (envelope <= 0.02) {
             return;
@@ -149,7 +156,7 @@ public class ParticleAnimator {
 
             for (int strand = 0; strand < HELIX_STRANDS; strand++) {
                 double a = angle + strand * (2 * Math.PI / HELIX_STRANDS);
-                spawn(world, particle, data,
+                spawn(viewers, base.getWorld(), particle, data,
                         base.getX() + Math.cos(a) * radius,
                         base.getY() + y + 0.1,
                         base.getZ() + Math.sin(a) * radius);
@@ -157,10 +164,10 @@ public class ParticleAnimator {
         }
     }
 
-    // Several full rings, redrawn every tick (~88 points) at staggered heights.
+    // Several full rings, redrawn every frame (~88 points) at staggered heights.
     // Each ring loops feet -> head on its own phase, widest at chest height; the
     // global `envelope` scales every radius so the whole aura blooms and closes.
-    private void drawAura(World world, Location base, Particle particle, Object data,
+    private void drawAura(List<Player> viewers, Location base, Particle particle, Object data,
                           double scale, double envelope, double progress, int elapsed) {
         if (envelope <= 0.02) {
             return;
@@ -181,7 +188,7 @@ public class ParticleAnimator {
 
             for (int i = 0; i < AURA_RING_POINTS; i++) {
                 double a = (i / (double) AURA_RING_POINTS) * 2 * Math.PI + spin;
-                spawn(world, particle, data,
+                spawn(viewers, base.getWorld(), particle, data,
                         base.getX() + Math.cos(a) * radius,
                         base.getY() + y + 0.1,
                         base.getZ() + Math.sin(a) * radius);
@@ -198,12 +205,9 @@ public class ParticleAnimator {
         }
     }
 
-    private void spawn(World world, Particle particle, Object data, double x, double y, double z) {
-        if (data == null) {
-            world.spawnParticle(particle, x, y, z, 1, 0, 0, 0, 0);
-        } else {
-            world.spawnParticle(particle, x, y, z, 1, 0, 0, 0, 0, data);
-        }
+    private void spawn(List<Player> viewers, World world, Particle particle, Object data,
+                       double x, double y, double z) {
+        world.spawnParticle(particle, viewers, null, x, y, z, 1, 0, 0, 0, 0, data, false);
     }
 
     // Some particles refuse to spawn without an extra data object. Supplying a
@@ -244,14 +248,14 @@ public class ParticleAnimator {
     }
 
     public void cancel(UUID uuid) {
-        BukkitTask task = active.remove(uuid);
+        ScheduledTask task = active.remove(uuid);
         if (task != null) {
             task.cancel();
         }
     }
 
     public void shutdown() {
-        active.values().forEach(BukkitTask::cancel);
+        active.values().forEach(ScheduledTask::cancel);
         active.clear();
     }
 }

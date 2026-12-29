@@ -24,11 +24,6 @@ public class ColorUtil {
             Map.entry("n", "underlined"), Map.entry("o", "italic"), Map.entry("r", "reset")
     );
 
-    public String translateToString(String message) {
-        Component component = translate(message);
-        return MINI_MESSAGE.serialize(component);
-    }
-
     public Component translate(String message) {
         String processedMessage = processHexColors(message);
         processedMessage = convertLegacyToMiniMessage(processedMessage);

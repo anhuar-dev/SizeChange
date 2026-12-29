@@ -2,9 +2,12 @@ package dev.anhuar.util;
 
 import dev.anhuar.SizeChange;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,19 +18,29 @@ public class MessageUtil {
         return SizeChange.getInstance().getMessage().getConfig();
     }
 
+    // A single-line message gets the `prefix` in front; a list is sent as written.
+    // Safe from any thread: a player is messaged on the thread that owns them.
     public static void sendMessage(CommandSender sender, String path, Map<String, String> placeholders) {
-        if (getMessageConfig().isList(path)) {
-            sendList(sender, path, placeholders);
-            return;
+        YamlConfiguration config = getMessageConfig();
+        boolean isList = config.isList(path);
+        List<String> lines = isList ? config.getStringList(path) : List.of(config.getString(path, ""));
+
+        List<Component> components = new ArrayList<>(lines.size());
+        for (String line : lines) {
+            if (isList || !line.isEmpty()) {
+                components.add(ColorUtil.translate(applyPlaceholders(line, placeholders)));
+            }
         }
 
-        String message = getMessage(path);
-        if (message.isEmpty()) {
-            return;
+        if (!isList && !components.isEmpty()) {
+            components.set(0, ColorUtil.translate(getMessage("prefix")).append(components.getFirst()));
         }
 
-        Component component = ColorUtil.translate(applyPlaceholders(message, placeholders));
-        sender.sendMessage(component);
+        if (sender instanceof Player player) {
+            Tasks.run(SizeChange.getInstance(), player, () -> components.forEach(player::sendMessage));
+        } else {
+            components.forEach(sender::sendMessage);
+        }
     }
 
     public static String applyPlaceholders(String text, Map<String, String> placeholders) {
@@ -41,24 +54,15 @@ public class MessageUtil {
     }
 
     public static void sendMessage(CommandSender sender, String path) {
-        sendMessage(sender, path, new HashMap<>());
-    }
-
-    public static void sendList(CommandSender sender, String path) {
-        sendList(sender, path, new HashMap<>());
-    }
-
-    public static void sendList(CommandSender sender, String path, Map<String, String> placeholders) {
-        List<String> messages = getMessageConfig().getStringList(path);
-
-        for (String message : messages) {
-            Component component = ColorUtil.translate(applyPlaceholders(message, placeholders));
-            sender.sendMessage(component);
-        }
+        sendMessage(sender, path, Map.of());
     }
 
     public static String getMessage(String path) {
         return getMessageConfig().getString(path, "");
+    }
+
+    public static List<String> getLines(String path) {
+        return getMessageConfig().getStringList(path);
     }
 
     public static Map<String, String> placeholder(String key, String value) {
@@ -68,7 +72,20 @@ public class MessageUtil {
     }
 
     public static class PlaceholderBuilder {
-        private final Map<String, String> placeholders = new HashMap<>();
+        private final Map<String, String> placeholders;
+
+        public PlaceholderBuilder() {
+            this(Map.of());
+        }
+
+        public PlaceholderBuilder(Map<String, String> initial) {
+            placeholders = new HashMap<>(initial);
+        }
+
+        // For text somebody typed: tags in it are shown, not applied.
+        public PlaceholderBuilder addSafe(String key, String value) {
+            return add(key, MiniMessage.miniMessage().escapeTags(value));
+        }
 
         public PlaceholderBuilder add(String key, String value) {
             placeholders.put(key, value);

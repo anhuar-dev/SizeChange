@@ -1,31 +1,27 @@
 name: SizeChange
 version: '${version}'
 main: dev.anhuar.SizeChange
-api-version: '1.21'
+api-version: '1.21.4'
+folia-supported: true
+loader: dev.anhuar.SizeChangeLoader
 author: anhuar
 description: Plugin to change players' size with persistence
 
 dependencies:
   server:
+    # Optional: without it only the plugin's own regions are used.
     WorldGuard:
       load: BEFORE
-      required: true
+      required: false
       join-classpath: true
     PlaceholderAPI:
       load: BEFORE
       required: false
       join-classpath: true
 
-libraries:
-  - com.google.code.gson:gson:2.10.1
-  - org.mongodb:mongodb-driver-sync:4.11.1
-  - org.mongodb:mongodb-driver-core:4.11.1
-  - org.mongodb:bson:4.11.1
-  - org.xerial:sqlite-jdbc:3.47.1.0
-
 permissions:
   sizechange.help:
-    description: Access to the /sizechange help command
+    description: Use /sizechange; without it none of its commands work
     default: op
   sizechange.permanent.set:
     description: Change a player's permanent size
@@ -46,13 +42,16 @@ permissions:
     description: View a player's current size (permanent and temporary)
     default: op
   sizechange.list:
-    description: Open the paginated GUI listing online players' sizes
+    description: Open the menu of online players
     default: op
   sizechange.info:
     description: View plugin diagnostics (version, database, active temporary sizes)
     default: op
+  sizechange.region:
+    description: Create, edit and import regions (/sizechange region)
+    default: op
   sizechange.config:
-    description: Open the GUI to add/remove DENY/SIZE region and world overrides
+    description: Open the settings menu (/sizechange)
     default: op
   sizechange.combat.check:
     description: Check whether a player has an active PvP combat tag
@@ -62,24 +61,6 @@ permissions:
     default: op
   sizechange.reload:
     description: Reload the plugin's configuration
-    default: op
-  sizechange.attribute.permanent.set:
-    description: Apply a permanent attribute modifier to a player
-    default: op
-  sizechange.attribute.permanent.clear:
-    description: Remove a player's permanent attribute modifier (and clearall)
-    default: op
-  sizechange.attribute.temporary.set:
-    description: Apply a timed attribute modifier to a player
-    default: op
-  sizechange.attribute.temporary.clear:
-    description: Remove a player's timed attribute modifier
-    default: op
-  sizechange.attribute.temporary.extend:
-    description: Extend the remaining time of a player's timed attribute modifier
-    default: op
-  sizechange.attribute.view:
-    description: List a player's attribute modifiers
     default: op
   sizechange.bypass:
     description: Ignore DENY/SIZE region and world size overrides

@@ -1,34 +1,38 @@
 package dev.anhuar.command;
 
-import com.mojang.brigadier.arguments.DoubleArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
-import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.anhuar.SizeChange;
-import dev.anhuar.handler.DenyRegionHandler;
-import dev.anhuar.manager.SizeManager;
-import dev.anhuar.menu.PlayerListMenu;
-import dev.anhuar.menu.RegionTypeMenu;
+import dev.anhuar.menu.MainMenu;
 import dev.anhuar.util.DurationUtil;
 import dev.anhuar.util.MessageUtil;
+import dev.anhuar.util.Tasks;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
-import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
-import java.util.UUID;
+import java.util.function.Consumer;
 
-import static io.papermc.paper.command.brigadier.Commands.argument;
+import static dev.anhuar.command.Arguments.advanced;
+import static dev.anhuar.command.Arguments.duration;
+import static dev.anhuar.command.Arguments.guarded;
+import static dev.anhuar.command.Arguments.permission;
+import static dev.anhuar.command.Arguments.player;
+import static dev.anhuar.command.Arguments.size;
+import static dev.anhuar.command.Arguments.usage;
 import static io.papermc.paper.command.brigadier.Commands.literal;
 
+// /sizechange, the only main command. Alone it opens the menu. Players get just set, reset, wand, create and reload; the rest is behind
+// Arguments.advanced.
 public class SizeCommand {
 
-    private static final SuggestionProvider<CommandSourceStack> PLAYER_SUGGESTIONS = (context, builder) -> {
-        Bukkit.getOnlinePlayers().forEach(p -> builder.suggest(p.getName()));
-        return builder.buildFuture();
-    };
+    private static final String SET = "sizechange.permanent.set";
+    private static final String RESET = "sizechange.permanent.reset";
+    private static final String TEMPORARY_SET = "sizechange.temporary.set";
+    private static final String TEMPORARY_CLEAR = "sizechange.temporary.clear";
+    private static final String TEMPORARY_EXTEND = "sizechange.temporary.extend";
 
     private final SizeChange plugin;
 
@@ -37,445 +41,245 @@ public class SizeCommand {
     }
 
     public void register() {
-        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            Commands commands = event.registrar();
-
-            commands.register(
-                    literal("sizechange")
-                            .requires(source -> source.getSender().hasPermission("sizechange.help"))
-                            .executes(this::executeHelp)
-                            .then(
-                                    literal("permanent")
-                                            .then(
-                                                    literal("set")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.permanent.set"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .then(
-                                                                                    argument("size", DoubleArgumentType.doubleArg(0.0625, 16.0))
-                                                                                            .executes(this::executePermanentSet)
-                                                                            )
-                                                            )
-                                            )
-                                            .then(
-                                                    literal("reset")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.permanent.reset"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .executes(this::executePermanentReset)
-                                                            )
-                                            )
-                            )
-                            .then(
-                                    literal("temporary")
-                                            .then(
-                                                    literal("set")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.temporary.set"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .then(
-                                                                                    argument("size", DoubleArgumentType.doubleArg(0.0625, 16.0))
-                                                                                            .then(
-                                                                                                    argument("duration", StringArgumentType.word())
-                                                                                                            .suggests((context, builder) -> {
-                                                                                                                builder.suggest("30s");
-                                                                                                                builder.suggest("1m");
-                                                                                                                builder.suggest("5m");
-                                                                                                                builder.suggest("10m");
-                                                                                                                builder.suggest("1h");
-                                                                                                                return builder.buildFuture();
-                                                                                                            })
-                                                                                                            .executes(this::executeTemporarySet)
-                                                                                            )
-                                                                            )
-                                                            )
-                                            )
-                                            .then(
-                                                    literal("clear")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.temporary.clear"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .executes(this::executeTemporaryClear)
-                                                            )
-                                            )
-                                            .then(
-                                                    literal("extend")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.temporary.extend"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .then(
-                                                                                    argument("duration", StringArgumentType.word())
-                                                                                            .suggests((context, builder) -> {
-                                                                                                builder.suggest("30s");
-                                                                                                builder.suggest("1m");
-                                                                                                builder.suggest("5m");
-                                                                                                builder.suggest("10m");
-                                                                                                builder.suggest("1h");
-                                                                                                return builder.buildFuture();
-                                                                                            })
-                                                                                            .executes(this::executeTemporaryExtend)
-                                                                            )
-                                                            )
-                                            )
-                            )
-                            .then(
-                                    literal("view")
-                                            .requires(source -> source.getSender().hasPermission("sizechange.view"))
-                                            .then(
-                                                    argument("player", StringArgumentType.word())
-                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                            .executes(this::executeView)
-                                            )
-                            )
-                            .then(
-                                    literal("list")
-                                            .requires(source -> source.getSender().hasPermission("sizechange.list"))
-                                            .executes(this::executeList)
-                            )
-                            .then(
-                                    literal("info")
-                                            .requires(source -> source.getSender().hasPermission("sizechange.info"))
-                                            .executes(this::executeInfo)
-                            )
-                            .then(
-                                    literal("config")
-                                            .requires(source -> source.getSender().hasPermission("sizechange.config"))
-                                            .executes(this::executeConfig)
-                            )
-                            .then(
-                                    literal("combat")
-                                            .then(
-                                                    literal("check")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.combat.check"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .executes(this::executeCombatCheck)
-                                                            )
-                                            )
-                                            .then(
-                                                    literal("clear")
-                                                            .requires(source -> source.getSender().hasPermission("sizechange.combat.clear"))
-                                                            .then(
-                                                                    argument("player", StringArgumentType.word())
-                                                                            .suggests(PLAYER_SUGGESTIONS)
-                                                                            .executes(this::executeCombatClear)
-                                                            )
-                                            )
-                            )
-                            .then(
-                                    literal("reload")
-                                            .requires(source -> source.getSender().hasPermission("sizechange.reload"))
-                                            .executes(this::executeReload)
-                            )
-                            .then(new AttributeCommand(plugin).node())
-                            .build(),
-                    "Comando principal del plugin Size"
-            );
-        });
+        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
+                event.registrar().register(root().build(), "Main command of the SizeChange plugin"));
     }
 
-    private int executeHelp(CommandContext<CommandSourceStack> context) {
+    private LiteralArgumentBuilder<CommandSourceStack> root() {
+        RegionCommand regions = new RegionCommand(plugin);
+        return literal("sizechange")
+                .requires(permission("sizechange.help"))
+                .executes(this::executeMenu)
+                .then(literal("set")
+                        .requires(permission(SET, TEMPORARY_SET))
+                        .executes(usage("/sizechange set <player> <size> [duration]"))
+                        .then(player().then(size()
+                                .executes(guarded(SET, this::executePermanentSet))
+                                .then(duration().requires(permission(TEMPORARY_SET))
+                                        .executes(this::executeTemporarySet)))))
+                .then(literal("reset")
+                        .requires(permission(RESET))
+                        .executes(usage("/sizechange reset <player>"))
+                        .then(player().executes(this::executePermanentReset)))
+                .then(literal("extend")
+                        .requires(advanced(TEMPORARY_EXTEND))
+                        .executes(usage("/sizechange extend <player> <duration>"))
+                        .then(player().then(duration().executes(this::executeTemporaryExtend))))
+                .then(literal("clear")
+                        .requires(advanced(TEMPORARY_CLEAR))
+                        .executes(usage("/sizechange clear <player>"))
+                        .then(player().executes(this::executeTemporaryClear)))
+                .then(literal("view")
+                        .requires(advanced("sizechange.view"))
+                        .executes(usage("/sizechange view <player>"))
+                        .then(player().executes(this::executeView)))
+                .then(regions.wandNode())
+                .then(regions.createNode())
+                .then(regions.node())
+                .then(literal("combat")
+                        .requires(advanced("sizechange.combat.check", "sizechange.combat.clear"))
+                        .executes(usage("/sizechange combat <check|clear> <player>"))
+                        .then(literal("check")
+                                .requires(permission("sizechange.combat.check"))
+                                .executes(usage("/sizechange combat check <player>"))
+                                .then(player().executes(this::executeCombatCheck)))
+                        .then(literal("clear")
+                                .requires(permission("sizechange.combat.clear"))
+                                .executes(usage("/sizechange combat clear <player>"))
+                                .then(player().executes(this::executeCombatClear))))
+                .then(literal("info")
+                        .requires(advanced("sizechange.info"))
+                        .executes(this::executeInfo))
+                .then(literal("reload")
+                        .requires(permission("sizechange.reload"))
+                        .executes(this::executeReload))
+                // Old spellings, see Arguments.isConsole.
+                .then(literal("permanent")
+                        .requires(Arguments::isConsole)
+                        .then(literal("set").then(player().then(size().executes(this::executePermanentSet))))
+                        .then(literal("reset").then(player().executes(this::executePermanentReset))))
+                .then(literal("temporary")
+                        .requires(Arguments::isConsole)
+                        .then(literal("set").then(player().then(size().then(duration()
+                                .executes(this::executeTemporarySet)))))
+                        .then(literal("clear").then(player().executes(this::executeTemporaryClear)))
+                        .then(literal("extend").then(player().then(duration()
+                                .executes(this::executeTemporaryExtend)))));
+    }
+
+    // The menu, or the help for the console and for whoever may not open it.
+    private int executeMenu(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
-        MessageUtil.sendMessage(sender, "help");
+        if (!(sender instanceof Player player) || !new MainMenu(plugin).open(player)) {
+            MessageUtil.sendMessage(sender, "help-main");
+        }
         return 1;
     }
 
-    private Player resolveTarget(CommandContext<CommandSourceStack> context, CommandSender sender) {
-        String targetName = context.getArgument("player", String.class);
-        Player target = Bukkit.getPlayer(targetName);
+    // Finds the target and runs `action` on the target's own thread, which is the
+    // current one everywhere but on Folia.
+    private int withTarget(CommandContext<CommandSourceStack> context, Consumer<Player> action) {
+        Player target = Arguments.target(context);
         if (target == null) {
-            MessageUtil.sendMessage(sender, "player-not-found",
-                    MessageUtil.placeholder("player", targetName));
+            return 0;
         }
-        return target;
+        Tasks.run(plugin, target, () -> action.accept(target));
+        return 1;
+    }
+
+    // Returns 0 after telling the sender the duration is invalid.
+    private long parseDuration(CommandSender sender, String duration) {
+        long millis = DurationUtil.parse(duration);
+        if (millis <= 0) {
+            MessageUtil.sendMessage(sender, "invalid-duration");
+            return 0;
+        }
+        return millis;
     }
 
     private int executePermanentSet(CommandContext<CommandSourceStack> context) {
-        CommandSender sender = context.getSource().getSender();
-        double size = context.getArgument("size", Double.class);
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        UUID targetId = target.getUniqueId();
-        plugin.getManagerHandler().getTemporarySizeManager().cancelTemporarySize(targetId);
-
-        // IMPORTANT: while the player is under a region's visual override, the
-        // region must keep controlling what's shown — the new permanent size is
-        // still recorded (setSize below persists it, which also keeps
-        // PlayerDataManager's dirty-tracking cache current), it just doesn't become
-        // visible until they leave.
-        if (!DenyRegionHandler.hasVisualOverride(targetId)) {
-            plugin.getManagerHandler().getSizeAnimator().animateTo(target, size);
-        }
-        plugin.getManagerHandler().getPlayerDataManager().setSize(targetId, size);
-
-        MessageUtil.sendMessage(sender, "size-set",
-                new MessageUtil.PlaceholderBuilder()
-                        .add("player", target.getName())
-                        .add("size", size)
-                        .build());
-
-        if (!sender.equals(target)) {
-            MessageUtil.sendMessage(target, "size-changed",
-                    MessageUtil.placeholder("size", String.valueOf(size)));
-        }
-
-        return 1;
+        return changePermanent(context, context.getArgument("size", Double.class), "size-set");
     }
 
     private int executePermanentReset(CommandContext<CommandSourceStack> context) {
+        return changePermanent(context, 1.0, "size-reset");
+    }
+
+    private int changePermanent(CommandContext<CommandSourceStack> context, double size, String messageKey) {
         CommandSender sender = context.getSource().getSender();
+        return withTarget(context, target -> {
+            var managers = plugin.getManagerHandler();
+            if (!managers.getPlayerDataManager().setPermanentSize(target.getUniqueId(), size)) {
+                MessageUtil.sendMessage(sender, "error-loading-data");
+                return;
+            }
+            managers.getOverrideManager().refresh(target, true);
 
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        UUID targetId = target.getUniqueId();
-        plugin.getManagerHandler().getTemporarySizeManager().cancelTemporarySize(targetId);
-
-        if (!DenyRegionHandler.hasVisualOverride(targetId)) {
-            plugin.getManagerHandler().getSizeAnimator().animateTo(target, 1.0);
-        }
-        plugin.getManagerHandler().getPlayerDataManager().setSize(targetId, 1.0);
-
-        MessageUtil.sendMessage(sender, "size-reset",
-                MessageUtil.placeholder("player", target.getName()));
-
-        if (!sender.equals(target)) {
-            MessageUtil.sendMessage(target, "size-changed",
-                    MessageUtil.placeholder("size", "1.0"));
-        }
-
-        return 1;
+            MessageUtil.sendMessage(sender, messageKey,
+                    new MessageUtil.PlaceholderBuilder()
+                            .add("player", target.getName())
+                            .add("size", size)
+                            .build());
+            if (!sender.equals(target)) {
+                MessageUtil.sendMessage(target, "size-changed",
+                        MessageUtil.placeholder("size", String.valueOf(size)));
+            }
+        });
     }
 
     private int executeView(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
+        return withTarget(context, target -> {
+            var managers = plugin.getManagerHandler();
+            Double size = managers.getPlayerDataManager().getPermanentSize(target.getUniqueId());
+            if (size == null) {
+                MessageUtil.sendMessage(sender, "error-loading-data");
+                return;
+            }
 
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        plugin.getManagerHandler().getPlayerDataManager()
-                .getDatabase()
-                .loadPlayer(target.getUniqueId())
-                .thenAccept(data -> {
-                    double currentSize = data != null ? data.getSize() : 1.0;
-
-                    var tempManager = plugin.getManagerHandler().getTemporarySizeManager();
-                    if (tempManager.hasTemporarySize(target.getUniqueId())) {
-                        var tempData = tempManager.getTemporarySize(target.getUniqueId());
-                        String remainingTime = DurationUtil.format(tempData.getRemainingTime());
-
-                        MessageUtil.sendMessage(sender, "size-view-temp",
-                                new MessageUtil.PlaceholderBuilder()
-                                        .add("player", target.getName())
-                                        .add("size", currentSize)
-                                        .add("temp_size", tempData.getTemporarySize())
-                                        .add("remaining", remainingTime)
-                                        .build());
-                    } else {
-                        MessageUtil.sendMessage(sender, "size-view",
-                                new MessageUtil.PlaceholderBuilder()
-                                        .add("player", target.getName())
-                                        .add("size", currentSize)
-                                        .build());
-                    }
-                })
-                .exceptionally(throwable -> {
-                    MessageUtil.sendMessage(sender, "error-loading-data");
-                    plugin.getLogger().warning("Error loading data for " + target.getName() + ": " + throwable.getMessage());
-                    return null;
-                });
-
-        return 1;
+            var placeholders = new MessageUtil.PlaceholderBuilder()
+                    .add("player", target.getName())
+                    .add("size", size);
+            var temporary = managers.getTemporarySizeManager().getTemporarySize(target.getUniqueId());
+            if (temporary == null) {
+                MessageUtil.sendMessage(sender, "size-view", placeholders.build());
+            } else {
+                MessageUtil.sendMessage(sender, "size-view-temp", placeholders
+                        .add("temp_size", temporary.getTemporarySize())
+                        .add("remaining", DurationUtil.format(temporary.getRemainingTime()))
+                        .build());
+            }
+        });
     }
 
     private int executeTemporarySet(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
         double size = context.getArgument("size", Double.class);
         String duration = context.getArgument("duration", String.class);
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
+        long millis = parseDuration(sender, duration);
+        if (millis == 0) {
             return 0;
         }
 
-        long durationMs = DurationUtil.parse(duration);
-        if (durationMs <= 0) {
-            MessageUtil.sendMessage(sender, "invalid-duration");
-            return 0;
-        }
+        return withTarget(context, target -> {
+            if (!plugin.getManagerHandler().getTemporarySizeManager().set(target, size, millis)) {
+                MessageUtil.sendMessage(sender, "error-loading-data");
+                return;
+            }
 
-        // IMPORTANT: resolve the true original size explicitly instead of letting
-        // setTemporarySize() read the player's live visual size. If the target is
-        // currently inside a WorldGuard region override, their visual size IS the
-        // region's value, not their real permanent size — using it as "original"
-        // would corrupt the temp's restore target with the region's size.
-        UUID targetId = target.getUniqueId();
-        if (DenyRegionHandler.hasVisualOverride(targetId)) {
-            SizeManager sizeManager = plugin.getManagerHandler().getSizeManager();
-            double trueOriginal = plugin.getManagerHandler().getPlayerDataManager()
-                    .getLastKnownPermanent(targetId, sizeManager.getSize(target));
-            plugin.getManagerHandler().getTemporarySizeManager()
-                    .setTemporarySize(target, size, trueOriginal, durationMs, true);
-        } else {
-            plugin.getManagerHandler().getTemporarySizeManager().setTemporarySize(target, size, durationMs, true);
-        }
-
-        MessageUtil.sendMessage(sender, "temp-size-set",
-                new MessageUtil.PlaceholderBuilder()
-                        .add("player", target.getName())
-                        .add("size", size)
-                        .add("duration", duration)
-                        .build());
-
-        if (!sender.equals(target)) {
-            MessageUtil.sendMessage(target, "temp-size-applied",
-                    new MessageUtil.PlaceholderBuilder()
-                            .add("size", size)
-                            .add("duration", duration)
-                            .build());
-        }
-
-        return 1;
+            var placeholders = new MessageUtil.PlaceholderBuilder()
+                    .add("player", target.getName())
+                    .add("size", size)
+                    .add("duration", duration)
+                    .build();
+            MessageUtil.sendMessage(sender, "temp-size-set", placeholders);
+            if (!sender.equals(target)) {
+                MessageUtil.sendMessage(target, "temp-size-applied", placeholders);
+            }
+        });
     }
 
     private int executeTemporaryExtend(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
         String duration = context.getArgument("duration", String.class);
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
+        long millis = parseDuration(sender, duration);
+        if (millis == 0) {
             return 0;
         }
 
-        long durationMs = DurationUtil.parse(duration);
-        if (durationMs <= 0) {
-            MessageUtil.sendMessage(sender, "invalid-duration");
-            return 0;
-        }
+        return withTarget(context, target -> {
+            var updated = plugin.getManagerHandler().getTemporarySizeManager().extend(target.getUniqueId(), millis);
+            if (updated == null) {
+                MessageUtil.sendMessage(sender, "temp-size-none",
+                        MessageUtil.placeholder("player", target.getName()));
+                return;
+            }
 
-        var tempManager = plugin.getManagerHandler().getTemporarySizeManager();
-        if (!tempManager.extendTemporarySize(target.getUniqueId(), durationMs)) {
-            MessageUtil.sendMessage(sender, "temp-size-none",
-                    MessageUtil.placeholder("player", target.getName()));
-            return 0;
-        }
-
-        String remaining = DurationUtil.format(tempManager.getTemporarySize(target.getUniqueId()).getRemainingTime());
-
-        MessageUtil.sendMessage(sender, "temp-size-extended",
-                new MessageUtil.PlaceholderBuilder()
-                        .add("player", target.getName())
-                        .add("duration", duration)
-                        .add("remaining", remaining)
-                        .build());
-
-        if (!sender.equals(target)) {
-            MessageUtil.sendMessage(target, "temp-size-extended-target",
-                    new MessageUtil.PlaceholderBuilder()
-                            .add("duration", duration)
-                            .add("remaining", remaining)
-                            .build());
-        }
-
-        return 1;
+            var placeholders = new MessageUtil.PlaceholderBuilder()
+                    .add("player", target.getName())
+                    .add("duration", duration)
+                    .add("remaining", DurationUtil.format(updated.getRemainingTime()))
+                    .build();
+            MessageUtil.sendMessage(sender, "temp-size-extended", placeholders);
+            if (!sender.equals(target)) {
+                MessageUtil.sendMessage(target, "temp-size-extended-target", placeholders);
+            }
+        });
     }
 
     private int executeTemporaryClear(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        plugin.getManagerHandler().getTemporarySizeManager().clearTemporarySize(target.getUniqueId());
-
-        MessageUtil.sendMessage(sender, "temp-size-cleared", MessageUtil.placeholder("player", target.getName()));
-
-        return 1;
+        return withTarget(context, target -> {
+            boolean cleared = plugin.getManagerHandler().getTemporarySizeManager().clear(target, true);
+            MessageUtil.sendMessage(sender, cleared ? "temp-size-cleared" : "temp-size-none",
+                    MessageUtil.placeholder("player", target.getName()));
+        });
     }
 
     private int executeCombatCheck(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        var combatManager = plugin.getManagerHandler().getCombatTagManager();
-        if (combatManager.isTagged(target.getUniqueId())) {
-            MessageUtil.sendMessage(sender, "combat-check-tagged",
+        return withTarget(context, target -> {
+            var combat = plugin.getManagerHandler().getCombatTagManager();
+            boolean tagged = combat.isTagged(target.getUniqueId());
+            MessageUtil.sendMessage(sender, tagged ? "combat-check-tagged" : "combat-check-untagged",
                     new MessageUtil.PlaceholderBuilder()
                             .add("player", target.getName())
-                            .add("seconds", combatManager.getRemainingSeconds(target.getUniqueId()))
+                            .add("seconds", combat.getRemainingSeconds(target.getUniqueId()))
                             .build());
-        } else {
-            MessageUtil.sendMessage(sender, "combat-check-untagged",
-                    MessageUtil.placeholder("player", target.getName()));
-        }
-
-        return 1;
+        });
     }
 
     private int executeCombatClear(CommandContext<CommandSourceStack> context) {
         CommandSender sender = context.getSource().getSender();
-
-        Player target = resolveTarget(context, sender);
-        if (target == null) {
-            return 0;
-        }
-
-        var combatManager = plugin.getManagerHandler().getCombatTagManager();
-        if (!combatManager.isTagged(target.getUniqueId())) {
-            MessageUtil.sendMessage(sender, "combat-not-tagged",
+        return withTarget(context, target -> {
+            var combat = plugin.getManagerHandler().getCombatTagManager();
+            boolean tagged = combat.isTagged(target.getUniqueId());
+            if (tagged) {
+                combat.clear(target);
+            }
+            MessageUtil.sendMessage(sender, tagged ? "combat-cleared" : "combat-not-tagged",
                     MessageUtil.placeholder("player", target.getName()));
-            return 0;
-        }
-
-        combatManager.clear(target.getUniqueId());
-        MessageUtil.sendMessage(sender, "combat-cleared",
-                MessageUtil.placeholder("player", target.getName()));
-
-        return 1;
-    }
-
-    private int executeList(CommandContext<CommandSourceStack> context) {
-        CommandSender sender = context.getSource().getSender();
-
-        if (!(sender instanceof Player player)) {
-            MessageUtil.sendMessage(sender, "gui-console-only");
-            return 0;
-        }
-
-        new PlayerListMenu(plugin).open(player, 0);
-        return 1;
-    }
-
-    private int executeConfig(CommandContext<CommandSourceStack> context) {
-        CommandSender sender = context.getSource().getSender();
-
-        if (!(sender instanceof Player player)) {
-            MessageUtil.sendMessage(sender, "gui-console-only");
-            return 0;
-        }
-
-        new RegionTypeMenu(plugin).open(player);
-        return 1;
+        });
     }
 
     private int executeInfo(CommandContext<CommandSourceStack> context) {
@@ -485,12 +289,8 @@ public class SizeCommand {
         String database = plugin.getSetting().getString("DATABASE.TYPE");
         int activeTemp = plugin.getManagerHandler().getTemporarySizeManager().activeCount();
 
-        int denyRegions = plugin.getManagerHandler().getRegionManager().getDenyRegions().size();
-        int sizeRegions = 0;
-        var sizeRegionSection = plugin.getSetting().getConfig().getConfigurationSection("SIZE-REGION");
-        if (sizeRegionSection != null) {
-            sizeRegions = sizeRegionSection.getKeys(false).size();
-        }
+        var regionManager = plugin.getManagerHandler().getRegionManager();
+        int regions = regionManager.getDenyRegions().size() + regionManager.getSizeRegions().size();
 
         var worldManager = plugin.getManagerHandler().getWorldManager();
         int worlds = worldManager.getDenyWorlds().size() + worldManager.getSizeWorlds().size();
@@ -503,7 +303,9 @@ public class SizeCommand {
                         .add("version", version)
                         .add("database", database)
                         .add("active_temp", activeTemp)
-                        .add("regions", denyRegions + sizeRegions)
+                        .add("regions", regions)
+                        .add("own_regions", regionManager.getStore().all().size())
+                        .add("worldguard", regionManager.usesWorldGuard() ? "on" : "off")
                         .add("worlds", worlds)
                         .add("combat", combatTagged)
                         .add("attributes", attributeModifiers)
@@ -519,15 +321,17 @@ public class SizeCommand {
         plugin.getMessage().reload();
         plugin.getMenu().reload();
 
-        plugin.getManagerHandler().getRegionManager().reloadDenyRegions();
+        plugin.getManagerHandler().getRegionManager().reload();
         plugin.getManagerHandler().getWorldManager().reload();
         plugin.getManagerHandler().getCombatTagManager().reload();
         plugin.getManagerHandler().getAttributeModifierManager().reload();
-        DenyRegionHandler.reloadSizeRegions();
+        plugin.getManagerHandler().getOverrideManager().recheckAll();
+
+        // COMMANDS.ADVANCED may have changed what each player can complete.
+        Bukkit.getOnlinePlayers().forEach(player -> Tasks.run(plugin, player, player::updateCommands));
 
         MessageUtil.sendMessage(sender, "reload");
 
         return 1;
     }
-
 }

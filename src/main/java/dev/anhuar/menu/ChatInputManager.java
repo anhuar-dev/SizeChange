@@ -1,11 +1,10 @@
 package dev.anhuar.menu;
 
 import dev.anhuar.SizeChange;
-import dev.anhuar.util.ColorUtil;
 import dev.anhuar.util.MessageUtil;
+import dev.anhuar.util.Tasks;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -17,24 +16,27 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-// Chat-based text input for menus (region names, numeric sizes) — the only way
-// to type free-form values into a GUI without a signed-book/anvil hack. Ported
-// from the same pattern used in the author's other plugins (elixirmc/Minix,
-// elixirmc/EClan ChatInputManager).
+// Text typed in chat for a menu: a name, a number, a search.
 public class ChatInputManager implements Listener {
 
+    private record Request(Consumer<String> onInput, Runnable onCancel) {
+    }
+
     private final SizeChange plugin;
-    private final Map<UUID, Consumer<String>> pending = new ConcurrentHashMap<>();
+    private final Map<UUID, Request> pending = new ConcurrentHashMap<>();
 
     public ChatInputManager(SizeChange plugin) {
         this.plugin = plugin;
     }
 
-    public void request(Player player, String promptMessageKey, Map<String, String> placeholders, Consumer<String> callback) {
+    // Closes the menu and hands the next chat message to `onInput`, or runs
+    // `onCancel` if it is "cancel". Both on the player's thread; both should open
+    // a menu again, so nobody is left halfway.
+    public void request(Player player, String promptKey, Consumer<String> onInput, Runnable onCancel) {
         player.closeInventory();
-        MessageUtil.sendMessage(player, promptMessageKey, placeholders);
-        player.sendMessage(ColorUtil.translate("<gray>Type <red>cancel</red> to cancel."));
-        pending.put(player.getUniqueId(), callback);
+        MessageUtil.sendMessage(player, promptKey);
+        MessageUtil.sendMessage(player, "config-input-hint");
+        pending.put(player.getUniqueId(), new Request(onInput, onCancel));
     }
 
     @EventHandler
@@ -44,20 +46,20 @@ public class ChatInputManager implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onChat(AsyncChatEvent event) {
-        Consumer<String> callback = pending.remove(event.getPlayer().getUniqueId());
-        if (callback == null) {
+        Player player = event.getPlayer();
+        Request request = pending.remove(player.getUniqueId());
+        if (request == null) {
             return;
         }
 
         event.setCancelled(true);
         String input = PlainTextComponentSerializer.plainText().serialize(event.message());
 
-        if (input.equalsIgnoreCase("cancel")) {
-            Bukkit.getScheduler().runTask(plugin, () ->
-                    MessageUtil.sendMessage(event.getPlayer(), "config-input-cancelled"));
+        if (input.trim().equalsIgnoreCase("cancel")) {
+            MessageUtil.sendMessage(player, "config-input-cancelled");
+            Tasks.run(plugin, player, request.onCancel());
             return;
         }
-
-        Bukkit.getScheduler().runTask(plugin, () -> callback.accept(input));
+        Tasks.run(plugin, player, () -> request.onInput().accept(input));
     }
 }

@@ -9,10 +9,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.logging.Logger;
 
 public class ConfigUtil {
 
@@ -22,11 +24,11 @@ public class ConfigUtil {
     private final Set<String> freeformSections;
 
     @Getter
-    private YamlConfiguration config;
+    private volatile YamlConfiguration config;
 
     // IMPORTANT: freeformSections marks top-level keys whose *entries* are user
     // data, not a fixed schema known ahead of time (e.g. setting.yml's
-    // DENY-REGION/SIZE-REGION — arbitrary WorldGuard region names the admin
+    // DENY-REGION/SIZE-REGION — arbitrary region names the admin
     // chose). Those are only ever added wholesale if missing entirely; see the
     // comment in mergeMissingDefaults() for why they can never be deep-merged.
     // Every other top-level key is treated as fixed schema and gets deep-merged
@@ -77,7 +79,28 @@ public class ConfigUtil {
         mergeMissingDefaults();
     }
 
-    public void reload() {
+    // For a file whose layout changed so much that merging makes no sense: moves an
+    // older one aside, so the new default is created. Call before the constructor.
+    public static void replaceOutdated(File folder, String fileName, String versionKey, int version, Logger logger) {
+        File file = new File(folder, fileName);
+        if (!file.exists() || YamlConfiguration.loadConfiguration(file).getInt(versionKey, 1) >= version) {
+            return;
+        }
+        String base = fileName.replaceFirst("\\.yml$", "") + "-old";
+        File backup = new File(folder, base + ".yml");
+        for (int i = 2; backup.exists(); i++) {
+            backup = new File(folder, base + "-" + i + ".yml");
+        }
+        try {
+            Files.move(file.toPath(), backup.toPath());
+            logger.warning(fileName + " has a new layout. Yours was kept as " + backup.getName()
+                    + "; copy over any change you had made.");
+        } catch (IOException e) {
+            logger.severe("Could not replace the outdated " + fileName + ": " + e.getMessage());
+        }
+    }
+
+    public synchronized void reload() {
         config = YamlConfiguration.loadConfiguration(configFile);
     }
 
@@ -113,6 +136,13 @@ public class ConfigUtil {
 
             changed = true;
             plugin.getLogger().info("Migrated legacy EFFECTS keys to per-effect toggles in " + filePath);
+        }
+
+        // Every on/off switch of a whole feature lives in MODULES now.
+        if (config.isBoolean("COMBAT.ENABLED")) {
+            config.set("MODULES.COMBAT", config.getBoolean("COMBAT.ENABLED"));
+            config.set("COMBAT.ENABLED", null);
+            changed = true;
         }
 
         if (changed) {
@@ -179,7 +209,7 @@ public class ConfigUtil {
         return updated;
     }
 
-    public void save() {
+    public synchronized void save() {
         try {
             config.save(configFile);
         } catch (IOException e) {
@@ -192,7 +222,7 @@ public class ConfigUtil {
         return config.getString(path);
     }
 
-    public void set(String path, Object value) {
+    public synchronized void set(String path, Object value) {
         config.set(path, value);
     }
 

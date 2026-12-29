@@ -1,12 +1,11 @@
 package dev.anhuar;
 
-import com.sk89q.worldguard.WorldGuard;
-import com.sk89q.worldguard.session.SessionManager;
 import dev.anhuar.handler.CommandHandler;
-import dev.anhuar.handler.DenyRegionHandler;
 import dev.anhuar.handler.ListenerHandler;
 import dev.anhuar.handler.ManagerHandler;
 import dev.anhuar.hook.PlaceholderHook;
+import dev.anhuar.hook.RegionHook;
+import dev.anhuar.hook.WorldGuardHook;
 import dev.anhuar.util.ConfigUtil;
 import lombok.Getter;
 import org.bstats.bukkit.Metrics;
@@ -14,16 +13,19 @@ import org.bstats.charts.SimplePie;
 import org.bstats.charts.SingleLineChart;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
+
 @Getter
 public class SizeChange extends JavaPlugin {
 
-    // IMPORTANT: getter only, no setter. The instance is assigned once in
-    // onEnable(); exposing a public setter would let any caller swap or null out
-    // the singleton that every manager and the WorldGuard handler resolve through.
+    // Getter only, assigned once in onEnable().
     @Getter
     private static SizeChange instance;
 
     private ConfigUtil setting, message, menu;
+
+    // RegionHook.NONE when WorldGuard is not installed.
+    private RegionHook regionHook = RegionHook.NONE;
 
     private CommandHandler commandHandler;
     private ListenerHandler listenerHandler;
@@ -40,31 +42,24 @@ public class SizeChange extends JavaPlugin {
     public void onEnable() {
         instance = this;
 
-        if (!checkWorldGuard()) {
-            getLogger().severe("WorldGuard is not installed. The plugin will be disabled");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
         setting = new ConfigUtil(this, "setting.yml", "DENY-REGION", "SIZE-REGION", "DENY-WORLD", "SIZE-WORLD");
+        ConfigUtil.replaceOutdated(getDataFolder(), "message.yml", "message-version", 3, getLogger());
         message = new ConfigUtil(this, "message.yml");
+        ConfigUtil.replaceOutdated(getDataFolder(), "menu.yml", "menu-version", 3, getLogger());
         menu = new ConfigUtil(this, "menu.yml");
 
         // IMPORTANT: not a ConfigUtil — SizeChange never reads this file itself.
         // It's a reference DeluxeMenus menu (a separate, optional plugin) that the
         // admin can copy into plugins/DeluxeMenus/menus/ if they want a self-service
-        // size picker. saveResource(..., false) is a no-op if it already exists, so
-        // this is safe to call on every startup without touching admin edits.
-        saveResource("deluxemenu_template.yml", false);
+        // size picker. Never overwritten; the check only avoids the warning
+        // saveResource logs when the file already exists.
+        if (!new File(getDataFolder(), "deluxemenu_template.yml").exists()) {
+            saveResource("deluxemenu_template.yml", false);
+        }
+
+        setupWorldGuard();
 
         managerHandler = new ManagerHandler(this);
-        commandHandler = new CommandHandler(this);
-        listenerHandler = new ListenerHandler(this);
-
-        managerHandler.getRegionManager().reloadDenyRegions();
-        managerHandler.getWorldManager().reload();
-
-        DenyRegionHandler.initialize(this);
 
         if (!verifyDatabaseConnection()) {
             getLogger().severe("Could not connect to the database. The plugin will be disabled");
@@ -72,17 +67,15 @@ public class SizeChange extends JavaPlugin {
             return;
         }
 
-        SessionManager sessionManager = WorldGuard.getInstance().getPlatform().getSessionManager();
-        sessionManager.registerHandler(DenyRegionHandler.FACTORY, null);
+        commandHandler = new CommandHandler(this);
+        listenerHandler = new ListenerHandler(this);
+        regionHook.enable();
 
         setupMetrics();
         setupPlaceholders();
 
-        // Re-apply attribute modifiers to anyone already online (matters only when
-        // the plugin is hot-loaded with players connected; a no-op on a normal
-        // startup). Regular joins go through PlayerListener.
-        getServer().getOnlinePlayers().forEach(player ->
-                managerHandler.getAttributeModifierManager().handleJoin(player));
+        // Only matters when the plugin is loaded with players already online.
+        getServer().getOnlinePlayers().forEach(listenerHandler.getPlayerListener()::loadPlayer);
 
         getLogger().info("Size plugin enabled successfully");
     }
@@ -117,13 +110,14 @@ public class SizeChange extends JavaPlugin {
         }
     }
 
-    private boolean checkWorldGuard() {
-        try {
-            Class.forName("com.sk89q.worldguard.WorldGuard");
-            return getServer().getPluginManager().getPlugin("WorldGuard") != null;
-        } catch (ClassNotFoundException e) {
-            return false;
+    // IMPORTANT: WorldGuardHook may only be mentioned after this check. Loading
+    // that class without WorldGuard installed throws NoClassDefFoundError.
+    private void setupWorldGuard() {
+        if (getServer().getPluginManager().getPlugin("WorldGuard") == null) {
+            getLogger().info("WorldGuard is not installed: only the plugin's own regions are used (/sizechange region)");
+            return;
         }
+        regionHook = new WorldGuardHook(this);
     }
 
     private boolean verifyDatabaseConnection() {
@@ -141,36 +135,15 @@ public class SizeChange extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (managerHandler != null) {
-            // IMPORTANT: order matters here — do not swap these two blocks.
-            // flushOnDisable() reads TemporarySizeManager's data to resolve each
-            // player's real permanent size. If temporarySizeManager.shutdown() runs
-            // first, that data is already cleared and any player with an active
-            // temporary size gets their real permanent size silently overwritten.
-            if (managerHandler.getPlayerDataManager() != null) {
-                managerHandler.getPlayerDataManager().flushOnDisable();
-                managerHandler.getPlayerDataManager().shutdown();
-            }
-            if (managerHandler.getTemporarySizeManager() != null) {
-                managerHandler.getTemporarySizeManager().shutdown();
-            }
-            if (managerHandler.getCombatTagManager() != null) {
-                managerHandler.getCombatTagManager().shutdown();
-            }
-            if (managerHandler.getAttributeModifierManager() != null) {
-                managerHandler.getAttributeModifierManager().shutdown();
-            }
-            if (managerHandler.getSizeAnimator() != null) {
-                managerHandler.getSizeAnimator().shutdown();
-            }
-        }
-
         if (placeholderHook != null) {
             placeholderHook.unregister();
         }
-
-        DenyRegionHandler.clearAllCache();
-
-        getLogger().info("Size plugin disabled successfully");
+        if (listenerHandler != null) {
+            regionHook.disable();
+        }
+        if (managerHandler != null) {
+            managerHandler.shutdown();
+        }
+        getLogger().info("Size plugin disabled");
     }
 }

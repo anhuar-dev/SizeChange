@@ -1,31 +1,23 @@
 package dev.anhuar.manager;
 
 import dev.anhuar.SizeChange;
+import dev.anhuar.util.Tasks;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-// Smoothly interpolates Attribute.SCALE over a short, fixed duration (with an
-// ease-out curve — fast start, gentle settle at the end) instead of snapping
-// instantly. Deliberately wired ONLY into size changes a player explicitly
-// triggers via a /sizechange command (permanent set/reset, temporary set/clear) —
-// never into WorldGuard region crossings, automatic temporary-size expiration, or
-// the join-time restore, since those can fire far more often (or on a hot path)
-// and would turn a rare, bounded cost into a recurring one. Everywhere else keeps
-// calling SizeManager.setSize() directly for an instant change. Can be turned off
-// entirely via ANIMATION.ENABLED in setting.yml — when disabled, this just applies
-// the target size instantly, same as SizeManager.setSize() would. Also plays a
-// configurable sound and/or particle on every real change it handles (EFFECTS.*
-// in setting.yml — SOUND and PARTICLE each with their own ENABLED/NAME) — same
-// scope as the animation itself, so region/world crossings and automatic
-// expiration never trigger it either. The particle side is drawn by
-// ParticleAnimator (EFFECTS.PARTICLE.STYLE picks the shape).
+// Smooth ~0.8s size transition plus the EFFECTS.* sound and particles. Used only
+// for changes made by a command; region/world crossings, expiry and join apply
+// instantly because they can happen far more often. ANIMATION.ENABLED turns the
+// transition off without affecting the effects.
+//
+// All methods must run on the player's thread, except shutdown().
 public class SizeAnimator {
 
     private static final int DURATION_TICKS = 16;
@@ -33,7 +25,7 @@ public class SizeAnimator {
     private final SizeChange plugin;
     private final SizeManager sizeManager;
     private final ParticleAnimator particleAnimator;
-    private final Map<UUID, BukkitTask> activeAnimations = new ConcurrentHashMap<>();
+    private final Map<UUID, ScheduledTask> active = new ConcurrentHashMap<>();
 
     public SizeAnimator(SizeChange plugin, SizeManager sizeManager) {
         this.plugin = plugin;
@@ -41,104 +33,84 @@ public class SizeAnimator {
         this.particleAnimator = new ParticleAnimator(plugin);
     }
 
-    public void animateTo(Player player, double targetSize) {
-        if (player == null || !player.isOnline()) {
-            return;
-        }
-
-        double start = sizeManager.getSize(player);
-        boolean noChange = Math.abs(targetSize - start) < 0.0001;
-
-        if (!noChange) {
-            playEffects(player, targetSize);
-        }
-
-        if (noChange || !plugin.getSetting().getConfig().getBoolean("ANIMATION.ENABLED", true)) {
-            sizeManager.setSize(player, targetSize);
-            return;
-        }
-
+    public void animateTo(Player player, double target) {
         UUID uuid = player.getUniqueId();
         cancel(uuid);
 
-        BukkitTask task = new BukkitRunnable() {
-            int elapsed = 0;
+        double start = sizeManager.getSize(player);
+        if (Math.abs(target - start) < 0.0001) {
+            sizeManager.setSize(player, target);
+            return;
+        }
 
-            @Override
-            public void run() {
-                if (!player.isOnline()) {
-                    activeAnimations.remove(uuid);
-                    cancel();
-                    return;
-                }
+        if (!Module.EFFECTS.isOn(plugin)) {
+            sizeManager.setSize(player, target);
+            return;
+        }
 
-                elapsed++;
-                if (elapsed >= DURATION_TICKS) {
-                    sizeManager.setSize(player, targetSize);
-                    activeAnimations.remove(uuid);
-                    cancel();
-                    return;
-                }
+        playEffects(player, target);
 
-                // Quadratic ease-out: fast at first, settling gently into the
-                // target instead of a constant-speed linear ramp.
-                double t = (double) elapsed / DURATION_TICKS;
-                double eased = 1 - Math.pow(1 - t, 2);
-                sizeManager.setSize(player, start + (targetSize - start) * eased);
+        if (!plugin.getSetting().getConfig().getBoolean("ANIMATION.ENABLED", true)) {
+            sizeManager.setSize(player, target);
+            return;
+        }
+
+        int[] elapsed = {0};
+        ScheduledTask animation = Tasks.repeat(plugin, player, 1L, task -> {
+            if (++elapsed[0] >= DURATION_TICKS) {
+                sizeManager.setSize(player, target);
+                active.remove(uuid, task);
+                task.cancel();
+                return;
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+            // Quadratic ease-out: fast at first, settling gently.
+            double left = 1 - (double) elapsed[0] / DURATION_TICKS;
+            sizeManager.setSize(player, start + (target - start) * (1 - left * left));
+        }, () -> active.remove(uuid));
 
-        activeAnimations.put(uuid, task);
+        if (animation != null) {
+            active.put(uuid, animation);
+        }
     }
 
-    // IMPORTANT: independent of ANIMATION.ENABLED on purpose — a server might want
-    // the instant snap but keep the feedback sound/particle, or the smooth motion
-    // without the noise. Sound and particle are also independent of each other,
-    // each with its own EFFECTS.<x>.ENABLED toggle. Fires once per real change, at
-    // the moment it starts (not once at the start and again at the end — a single
-    // cue reads cleaner than an echo 0.8s later).
-    private void playEffects(Player player, double targetSize) {
-        if (plugin.getSetting().getConfig().getBoolean("EFFECTS.SOUND.ENABLED", true)) {
-            String soundName = plugin.getSetting().getString("EFFECTS.SOUND.NAME");
-            if (soundName != null && !soundName.isBlank()) {
+    private void playEffects(Player player, double target) {
+        var config = plugin.getSetting().getConfig();
+
+        if (config.getBoolean("EFFECTS.SOUND.ENABLED", true)) {
+            String name = config.getString("EFFECTS.SOUND.NAME", "");
+            if (!name.isBlank()) {
                 try {
-                    Sound sound = Sound.valueOf(soundName.trim().toUpperCase());
+                    Sound sound = Sound.valueOf(name.trim().toUpperCase(Locale.ROOT));
                     player.getWorld().playSound(player.getLocation(), sound, 1.0f, 1.0f);
                 } catch (IllegalArgumentException e) {
-                    plugin.getLogger().warning("Invalid EFFECTS.SOUND.NAME in setting.yml: '" + soundName + "'");
+                    plugin.getLogger().warning("Invalid EFFECTS.SOUND.NAME in setting.yml: '" + name + "'");
                 }
             }
         }
 
-        if (plugin.getSetting().getConfig().getBoolean("EFFECTS.PARTICLE.ENABLED", true)) {
-            String particleName = plugin.getSetting().getString("EFFECTS.PARTICLE.NAME");
-            if (particleName != null && !particleName.isBlank()) {
+        if (config.getBoolean("EFFECTS.PARTICLE.ENABLED", true)) {
+            String name = config.getString("EFFECTS.PARTICLE.NAME", "");
+            if (!name.isBlank()) {
                 try {
-                    Particle particle = Particle.valueOf(particleName.trim().toUpperCase());
-                    particleAnimator.play(player, particle, targetSize);
+                    particleAnimator.play(player, Particle.valueOf(name.trim().toUpperCase(Locale.ROOT)), target);
                 } catch (IllegalArgumentException e) {
-                    plugin.getLogger().warning("Invalid EFFECTS.PARTICLE.NAME in setting.yml: '" + particleName + "'");
+                    plugin.getLogger().warning("Invalid EFFECTS.PARTICLE.NAME in setting.yml: '" + name + "'");
                 }
             }
         }
     }
 
-    // IMPORTANT: only cancels the size-interpolation task. The particle animation
-    // is NOT touched here — animateTo() calls this right after starting the
-    // particles (to drop a previous interpolation), so cancelling them here would
-    // kill the effect on the very tick it was created. ParticleAnimator replaces
-    // its own per-player task in play(), and each task self-terminates when the
-    // player goes offline, so there is nothing to clean up on quit.
+    // Stops the size transition only; running particles finish by themselves.
     public void cancel(UUID uuid) {
-        BukkitTask task = activeAnimations.remove(uuid);
+        ScheduledTask task = active.remove(uuid);
         if (task != null) {
             task.cancel();
         }
     }
 
     public void shutdown() {
-        activeAnimations.values().forEach(BukkitTask::cancel);
-        activeAnimations.clear();
+        active.values().forEach(ScheduledTask::cancel);
+        active.clear();
         particleAnimator.shutdown();
     }
 }

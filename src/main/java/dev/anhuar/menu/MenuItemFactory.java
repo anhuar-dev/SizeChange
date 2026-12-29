@@ -2,60 +2,66 @@ package dev.anhuar.menu;
 
 import dev.anhuar.util.ColorUtil;
 import dev.anhuar.util.MessageUtil;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
 
-// Shared item-building helpers for menu.yml-driven GUIs (PlayerListMenu,
-// RegionConfigMenu). Kept here instead of duplicated per menu class.
-public final class MenuItemFactory {
+// Turns an item of menu.yml (material, name, lore, glow) into an ItemStack.
+final class MenuItemFactory {
 
     private MenuItemFactory() {
     }
 
-    public static ItemStack buildConfiguredItem(Logger logger, ConfigurationSection section, Map<String, String> placeholders) {
-        if (section == null) {
-            return new ItemStack(Material.STONE);
-        }
-        return buildItem(logger, section.getString("material", "STONE"), section.getString("name"),
-                section.getStringList("lore"), placeholders);
-    }
-
-    public static ItemStack buildItem(Logger logger, String materialKey, String name, List<String> lore, Map<String, String> placeholders) {
-        Material material = parseMaterial(logger, materialKey);
-        ItemStack item = new ItemStack(material);
+    // `hints` are extra lore lines, below the item's own.
+    static ItemStack build(Logger logger, ConfigurationSection section, List<String> hints,
+                           Map<String, String> placeholders, boolean glow) {
+        ItemStack item = new ItemStack(parseMaterial(logger, section.getString("material")));
         ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            applyNameAndLore(meta, name, lore, placeholders);
-            item.setItemMeta(meta);
+        if (meta == null) {
+            return item;
         }
+
+        String name = section.getString("name", "");
+        List<Component> lore = lore(section.getStringList("lore"), hints, placeholders);
+        if (name.isBlank() && lore.isEmpty()) {
+            meta.setHideTooltip(true);
+        } else {
+            meta.displayName(ColorUtil.translate(MessageUtil.applyPlaceholders(name, placeholders)));
+            meta.lore(lore);
+        }
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        if (glow || section.getBoolean("glow")) {
+            meta.setEnchantmentGlintOverride(true);
+        }
+        item.setItemMeta(meta);
         return item;
     }
 
-    public static void applyNameAndLore(ItemMeta meta, String name, List<String> lore, Map<String, String> placeholders) {
-        if (name != null) {
-            meta.displayName(ColorUtil.translate(MessageUtil.applyPlaceholders(name, placeholders)));
+    // A placeholder may hold several lines, separated by \n.
+    private static List<Component> lore(List<String> lines, List<String> hints, Map<String, String> placeholders) {
+        List<String> all = new ArrayList<>(lines);
+        all.addAll(hints);
+        List<Component> lore = new ArrayList<>();
+        for (String line : all) {
+            for (String part : MessageUtil.applyPlaceholders(line, placeholders).split("\n", -1)) {
+                lore.add(ColorUtil.translate(part));
+            }
         }
-        if (lore != null && !lore.isEmpty()) {
-            meta.lore(lore.stream()
-                    .map(line -> MessageUtil.applyPlaceholders(line, placeholders))
-                    .map(ColorUtil::translate)
-                    .toList());
-        }
+        return lore;
     }
 
-    public static Material parseMaterial(Logger logger, String key) {
-        if (key == null) {
-            return Material.STONE;
-        }
-        Material material = Material.matchMaterial(key);
-        if (material == null) {
-            logger.warning("Invalid material in menu.yml: '" + key + "', defaulting to STONE");
+    private static Material parseMaterial(Logger logger, String key) {
+        Material material = key == null ? null : Material.matchMaterial(key);
+        if (material == null || !material.isItem() || material.isAir()) {
+            logger.warning("Invalid material in menu.yml: '" + key + "', using STONE");
             return Material.STONE;
         }
         return material;

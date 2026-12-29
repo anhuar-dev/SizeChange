@@ -1,218 +1,465 @@
-list:
-  title: "<dark_gray>Online Players <gray>({page}/{total_pages})"
-  rows: 6
+# SizeChange menus, opened with /sizechange. You do not need to touch this file: it is only
+# for changing how they look. Apply your changes with /sizechange reload.
+#
+# Items:  slot (0 is the top left, 9 per row, -1 hides it), material, name, lore,
+#         glow (true to shine)
+# Menus:  title, rows (2 to 6), frame (full, bottom or none)
+#
+# Lists fill whatever the frame leaves free. Colours are the same as in message.yml.
 
-  fill:
+# Do not change. An older file is kept as menu-old.yml when the layout changes.
+menu-version: 3
+
+# ============================================================ Shared by all menus
+common:
+  # Empty ("") for no sound.
+  click-sound: "ui.button.click"
+
+  border:
     material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
+  corner:
+    material: YELLOW_STAINED_GLASS_PANE
 
-  # Slots where player heads are placed (everything else is filled with "fill").
-  content:
-    start-slot: 0
-    end-slot: 44
+  # These are always in the last row. `column` is 1 to 9.
+  back:
+    column: 1
+    material: ARROW
+    name: "<white>« Back"
+  close:
+    column: 9
+    material: BARRIER
+    name: "<white>Close"
+  previous:
+    column: 4
+    material: SPECTRAL_ARROW
+    name: "<yellow>« Page before"
+  next:
+    column: 6
+    material: SPECTRAL_ARROW
+    name: "<yellow>Next page »"
+  search:
+    column: 7
+    material: COMPASS
+    name: "<yellow>Search <white>{search}"
 
-  player-head:
+  values:
+    "on": "<yellow>● On</yellow>"
+    "off": "<gray>○ Off</gray>"
+    forever: "Forever"
+    option: "<dark_gray>   {option}"
+    option-selected: "<yellow> » {option}"
+
+  # What a click does, added below the lore.
+  hints:
+    open:
+      - ""
+      - "<yellow>Click <gray>to open"
+    edit:
+      - ""
+      - "<yellow>Click <gray>to choose"
+    toggle:
+      - ""
+      - "<yellow>Click <gray>to turn on or off"
+    module:
+      - ""
+      - "<yellow>Left click <gray>to open"
+      - "<yellow>Right click <gray>to turn on or off"
+    choice:
+      - ""
+      - "<yellow>Click <gray>for the next one"
+    number:
+      - ""
+      - "<yellow>Left click <white>+{step}"
+      - "<yellow>Right click <white>-{step}"
+    rule:
+      - ""
+      - "<yellow>Left click <gray>to change it"
+      - "<yellow>Right click <gray>to remove it"
+    player:
+      - ""
+      - "<yellow>Left click <gray>to choose a size"
+      - "<yellow>Right click <gray>for the normal size"
+    pick-preview:
+      - ""
+      - "<yellow>Left click <gray>to choose"
+      - "<yellow>Right click <gray>to listen"
+    search-active:
+      - ""
+      - "<yellow>Right click <gray>to show all"
+
+# ============================================================ /sizechange
+main:
+  title: "<dark_gray>SizeChange"
+  rows: 3
+  frame: full
+
+  players:
+    slot: 11
+    material: PLAYER_HEAD
+    name: "<yellow><bold>Players"
+    lore:
+      - "<gray>Change somebody's size."
+      - ""
+      - "<gray>Online <white>{players}"
+  regions:
+    slot: 12
+    material: FILLED_MAP
+    name: "<yellow><bold>Regions"
+    lore:
+      - "<gray>A size for each region."
+      - ""
+      - "{value}"
+  worlds:
+    slot: 13
+    material: GRASS_BLOCK
+    name: "<yellow><bold>Worlds"
+    lore:
+      - "<gray>A size for each world."
+      - ""
+      - "{value}"
+  combat:
+    slot: 14
+    material: SHIELD
+    name: "<yellow><bold>Combat"
+    lore:
+      - "<gray>Same size for everybody"
+      - "<gray>while they fight."
+      - ""
+      - "{value}"
+  effects:
+    slot: 15
+    material: FIREWORK_STAR
+    name: "<yellow><bold>Effects"
+    lore:
+      - "<gray>Animation, sound and particles"
+      - "<gray>when a size changes."
+      - ""
+      - "{value}"
+
+# ------------------------------------------------------------ Players
+players:
+  title: "<dark_gray>Players · {page}/{total_pages}"
+  rows: 6
+  frame: full
+
+  player:
+    material: PLAYER_HEAD
     name: "<yellow>{player}"
     lore:
-      - "<gray>Permanent size: <white>{size}</white>"
-      - "<gray>Temporary active: <white>{has_temp}</white>"
-      - "<gray>Temporary size: <white>{temp_size}</white>"
-      - "<gray>Time remaining: <white>{remaining}</white>"
-
-  navigation:
-    previous:
-      slot: 48
-      material: ARROW
-      disabled-material: GRAY_STAINED_GLASS_PANE
-      name: "<gray>« Previous"
-    next:
-      slot: 50
-      material: ARROW
-      disabled-material: GRAY_STAINED_GLASS_PANE
-      name: "<gray>Next »"
-    info:
-      slot: 49
-      material: PAPER
-      name: "<yellow>Online players: <white>{total_players}</white>"
-      lore:
-        - "<gray>Page <white>{page}</white>/<white>{total_pages}</white>"
-
-  empty:
-    slot: 22
-    material: BARRIER
-    name: "<red>No players online"
-
-region-config-select:
-  title: "<dark_gray>Configure Overrides"
-  rows: 3
-
-  fill:
-    material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
-
-  # Red items = DENY (grouped on the left), blue items = SIZE (grouped on the
-  # right). Region + world of each kind sit next to each other.
-  deny-button:
-    slot: 10
-    material: BARRIER
-    name: "<red>DENY-REGION"
+      - "<gray>Size <white>{size}"
+  # While a temporary size is active.
+  player-temporary:
+    material: PLAYER_HEAD
+    glow: true
+    name: "<yellow>{player}"
     lore:
-      - "<gray>Regions that force"
-      - "<gray><white>1.0</white> size on entry"
-      - ""
-      - "<yellow>Click to manage"
+      - "<gray>Size <white>{temp_size}</white> for <white>{remaining}"
+      - "<gray>Then <white>{size}"
 
-  world-deny-button:
-    slot: 11
-    material: RED_BED
-    name: "<red>DENY-WORLD"
-    lore:
-      - "<gray>Worlds that force"
-      - "<gray><white>1.0</white> size while inside"
-      - ""
-      - "<yellow>Click to manage"
-
-  size-button:
-    slot: 15
-    material: BLUE_DYE
-    name: "<blue>SIZE-REGION"
-    lore:
-      - "<gray>Regions that force a"
-      - "<gray>specific size on entry"
-      - ""
-      - "<yellow>Click to manage"
-
-  world-size-button:
-    slot: 16
-    material: LAPIS_LAZULI
-    name: "<blue>SIZE-WORLD"
-    lore:
-      - "<gray>Worlds that force a"
-      - "<gray>specific size while inside"
-      - ""
-      - "<yellow>Click to manage"
-
-  combat-button:
-    slot: 21
-    material: DIAMOND_SWORD
-    name: "<red>Combat Settings"
-    lore:
-      - "<gray>PvP combat tag: duration,"
-      - "<gray>forced size, displays, exclusions"
-      - ""
-      - "<yellow>Click to open"
-
-  effects-button:
-    slot: 23
-    material: NOTE_BLOCK
-    name: "<yellow>Effects Settings"
-    lore:
-      - "<gray>Animation, and the sound /"
-      - "<gray>particle played on a size change"
-      - ""
-      - "<yellow>Click to open"
-
-# Combat + Effects settings screens (opened from region-config-select). Only
-# title / rows / back-slot / fill are read here — each setting's item is built by
-# the plugin and shows its live value.
-settings-combat:
-  title: "<dark_gray>Combat Settings"
-  rows: 5
-  back-slot: 40
-  fill:
-    material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
-
-settings-effects:
-  title: "<dark_gray>Effects Settings"
-  rows: 4
-  back-slot: 31
-  fill:
-    material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
-
-# Paginated "pick a sound / particle" list (opened from the Effects screen via
-# "Browse the list"). Only the bottom-row fill is themable here.
-value-picker:
-  fill:
-    material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
-
-region-config:
-  title: "<dark_gray>{type} <gray>({page}/{total_pages})"
+# ------------------------------------------------------------ Regions
+regions:
+  title: "<dark_gray>Regions · {page}/{total_pages}"
   rows: 6
+  frame: full
 
-  fill:
-    material: GRAY_STAINED_GLASS_PANE
-    name: "<reset>"
-
-  content:
-    start-slot: 0
-    end-slot: 44
-
-  deny-entry:
-    material: BARRIER
-    name: "<red>{name}"
-    lore:
-      - "<gray>Type: <white>{type}</white>"
-      - "<gray>Forces <white>1.0</white> size while inside"
-      - ""
-      - "<yellow>Click to remove (asks for confirmation)"
-
-  size-entry:
-    material: PAPER
+  entry:
+    material: FILLED_MAP
     name: "<yellow>{name}"
     lore:
-      - "<gray>Type: <white>{type}</white>"
-      - "<gray>Forces <white>{size}</white> size while inside"
-      - ""
-      - "<yellow>Click to remove (asks for confirmation)"
-
-  confirm-delete:
-    title: "<red>Delete '{region}'?"
-    rows: 3
-    info:
-      slot: 13
-      material: PAPER
-      name: "<yellow>{region}"
-      lore:
-        - "<gray>This action cannot be undone."
-    cancel:
-      slot: 11
-      material: LIME_STAINED_GLASS_PANE
-      name: "<green>✔ Cancel"
-      lore:
-        - "<gray>Keep this region configured"
-    confirm:
-      slot: 15
-      material: RED_STAINED_GLASS_PANE
-      name: "<red>✘ Delete permanently"
-      lore:
-        - "<gray>Removes this region from setting.yml"
-
-  add:
+      - "<gray>Size <white>{size}"
+  entry-none:
+    material: MAP
+    name: "<white>{name}"
+    lore:
+      - "<gray>No size"
+  # It has a size, but the region is gone.
+  entry-missing:
+    material: PAPER
+    name: "<gray>{name}"
+    lore:
+      - "<gray>Size <white>{size}"
+      - "<gray>This region no longer exists."
+  empty:
+    slot: 22
+    material: MAP
+    name: "<white>No regions"
+    lore:
+      - "<gray>Click <yellow>New region</yellow> below."
+  new:
     slot: 49
-    material: LIME_DYE
-    name: "<green>+ Add {type}"
+    material: BLAZE_ROD
+    name: "<yellow>+ New region"
     lore:
-      - "<gray>Click to add a new"
-      - "<gray>entry to {type}"
-
-  back:
-    slot: 45
-    material: ARROW
-    name: "<gray>← Back"
+      - "<gray>Click two corners, write"
+      - "<gray>a name and choose the size."
+  # Only shown when WorldGuard is installed.
+  worldguard:
+    slot: 53
+    material: OAK_FENCE
+    name: "<yellow>WorldGuard regions"
     lore:
-      - "<gray>Choose another region type"
+      - "{value}"
 
-  navigation:
-    previous:
-      slot: 48
-      material: ARROW
-      disabled-material: GRAY_STAINED_GLASS_PANE
-      name: "<gray>« Previous"
-    next:
-      slot: 50
-      material: ARROW
-      disabled-material: GRAY_STAINED_GLASS_PANE
-      name: "<gray>Next »"
+# ------------------------------------------------------------ Worlds
+worlds:
+  title: "<dark_gray>Worlds · {page}/{total_pages}"
+  rows: 4
+  frame: full
+
+  entry:
+    material: GRASS_BLOCK
+    name: "<yellow>{name}"
+    lore:
+      - "<gray>Size <white>{size}"
+  entry-none:
+    material: DIRT
+    name: "<white>{name}"
+    lore:
+      - "<gray>No size"
+  entry-missing:
+    material: PAPER
+    name: "<gray>{name}"
+    lore:
+      - "<gray>Size <white>{size}"
+      - "<gray>This world is not loaded."
+  empty:
+    slot: 13
+    material: DIRT
+    name: "<white>Nothing found"
+
+# ------------------------------------------------------------ Choose a size
+size-editor:
+  title: "<dark_gray>Size · {name}"
+  rows: 4
+  frame: full
+  # For how long a player can have it, besides forever.
+  durations: ["5m", "30m", "1h", "1d"]
+
+  current:
+    slot: 4
+    material: ARMOR_STAND
+    name: "<gray>Size now <white>{size}"
+
+  # `set` is a size, `add` goes up or down from the current one. Add as many as
+  # you like.
+  buttons:
+    tiny:
+      slot: 10
+      set: 0.25
+      material: WHITE_DYE
+      name: "<yellow>Tiny <gray>0.25"
+    small:
+      slot: 11
+      set: 0.5
+      material: WHITE_DYE
+      name: "<yellow>Small <gray>0.5"
+    normal:
+      slot: 12
+      set: 1.0
+      material: LIGHT_GRAY_DYE
+      name: "<yellow>Normal <gray>1.0"
+    big:
+      slot: 13
+      set: 1.5
+      material: YELLOW_DYE
+      name: "<yellow>Big <gray>1.5"
+    double:
+      slot: 14
+      set: 2.0
+      material: YELLOW_DYE
+      name: "<yellow>Double <gray>2.0"
+    huge:
+      slot: 15
+      set: 3.0
+      material: YELLOW_DYE
+      name: "<yellow>Huge <gray>3.0"
+    giant:
+      slot: 16
+      set: 5.0
+      material: YELLOW_DYE
+      name: "<yellow>Giant <gray>5.0"
+    less:
+      slot: 21
+      add: -0.1
+      material: GRAY_STAINED_GLASS
+      name: "<white>- 0.1"
+    more:
+      slot: 23
+      add: 0.1
+      material: YELLOW_STAINED_GLASS
+      name: "<yellow>+ 0.1"
+
+  type:
+    slot: 22
+    material: WRITABLE_BOOK
+    name: "<yellow>Type another size"
+  # Players only.
+  duration:
+    slot: 31
+    material: CLOCK
+    name: "<yellow>For how long"
+    lore:
+      - "<gray>Choose it before the size."
+      - ""
+      - "{options}"
+  # Regions and worlds that have a size.
+  none:
+    slot: 31
+    material: GRAY_DYE
+    name: "<white>No size"
+    lore:
+      - "<gray>Players keep their own."
+  # Regions made with this plugin.
+  delete:
+    slot: 35
+    material: BARRIER
+    name: "<white>Delete region"
+
+confirm-delete:
+  title: "<dark_gray>Delete {name}?"
+  rows: 3
+  frame: full
+
+  cancel:
+    slot: 11
+    material: WHITE_CONCRETE
+    name: "<white>Keep it"
+  confirm:
+    slot: 15
+    material: YELLOW_CONCRETE
+    name: "<yellow>Delete"
+    lore:
+      - "<gray>This cannot be undone."
+
+# ------------------------------------------------------------ Combat
+# More in setting.yml: colour and divisions of the bar.
+combat:
+  title: "<dark_gray>Combat"
+  rows: 3
+  frame: full
+  # Title of the size menu when it is opened from here.
+  size-title: "combat"
+
+  items:
+    size:
+      slot: 10
+      material: ARMOR_STAND
+      name: "<yellow>Size"
+      lore:
+        - "<white>{value}"
+    duration:
+      slot: 11
+      material: CLOCK
+      name: "<yellow>Duration"
+      lore:
+        - "<white>{value}s</white> <gray>after the last hit"
+    excluded-regions:
+      slot: 12
+      material: MAP
+      name: "<yellow>Regions without combat"
+      lore:
+        - "<white>{value}"
+    actionbar:
+      slot: 14
+      material: OAK_SIGN
+      name: "<yellow>Time above the hotbar"
+      lore:
+        - "{value}"
+    bossbar:
+      slot: 15
+      material: DRAGON_HEAD
+      name: "<yellow>Bar at the top"
+      lore:
+        - "{value}"
+    chat:
+      slot: 16
+      material: PAPER
+      name: "<yellow>Chat messages"
+      lore:
+        - "{value}"
+
+excluded-regions:
+  title: "<dark_gray>Regions without combat · {page}/{total_pages}"
+  rows: 6
+  frame: full
+
+  entry:
+    material: FILLED_MAP
+    name: "<yellow>{name}"
+    lore:
+      - "<yellow>● No combat here"
+  entry-none:
+    material: MAP
+    name: "<white>{name}"
+    lore:
+      - "<gray>○ Combat works"
+  entry-missing:
+    material: PAPER
+    name: "<gray>{name}"
+    lore:
+      - "<gray>This region no longer exists."
+  empty:
+    slot: 22
+    material: MAP
+    name: "<white>No regions"
+
+# ------------------------------------------------------------ Effects
+# More in setting.yml: how long the particles last.
+effects:
+  title: "<dark_gray>Effects"
+  rows: 3
+  frame: full
+
+  items:
+    animation:
+      slot: 10
+      material: FEATHER
+      name: "<yellow>Smooth change"
+      lore:
+        - "{value}"
+    sound:
+      slot: 12
+      material: NOTE_BLOCK
+      name: "<yellow>Sound"
+      lore:
+        - "<white>{name}"
+        - "{value}"
+    particle:
+      slot: 14
+      material: BLAZE_POWDER
+      name: "<yellow>Particles"
+      lore:
+        - "<white>{name}"
+        - "{value}"
+    shape:
+      slot: 16
+      material: END_CRYSTAL
+      name: "<yellow>Particle shape"
+      lore:
+        - "{options}"
+
+pick-sound:
+  title: "<dark_gray>Sound · {page}/{total_pages}"
+  rows: 6
+  frame: bottom
+
+  entry:
+    material: NOTE_BLOCK
+    name: "<yellow>{name}"
+  empty:
+    slot: 22
+    material: NOTE_BLOCK
+    name: "<white>Nothing found"
+
+pick-particle:
+  title: "<dark_gray>Particle · {page}/{total_pages}"
+  rows: 6
+  frame: bottom
+
+  entry:
+    material: FIREWORK_STAR
+    name: "<yellow>{name}"
+  empty:
+    slot: 22
+    material: FIREWORK_STAR
+    name: "<white>Nothing found"

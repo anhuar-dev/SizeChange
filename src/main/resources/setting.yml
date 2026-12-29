@@ -1,3 +1,17 @@
+# The parts of the plugin. Turn off what you do not use; its settings are kept.
+# Also with a right click in the /sizechange menu.
+MODULES:
+  REGIONS: true   # a size for each region
+  WORLDS: true    # a size for each world
+  COMBAT: true    # same size for everybody while they fight
+  EFFECTS: true   # animation, sound and particles when a size changes
+
+# Players only see /sizechange, set, reset, wand, create and reload: the menu does the rest.
+# true also gives them extend, clear, view, combat, info and region. The console
+# always has them all.
+COMMANDS:
+  ADVANCED: false
+
 # Which database backend to use for storing player sizes. Must be exactly
 # "SQLITE" or "MONGODB" (case-insensitive) — anything else falls back to
 # SQLite with a warning in the console.
@@ -19,9 +33,8 @@ DATABASE:
     # Separate collection for the optional ATTRIBUTES feature below.
     ATTRIBUTES-COLLECTION: "player_attributes"
 
-# Smooth size transition for /sizechange permanent set/reset and temporary
-# set/clear (~0.8s, ease-out). Set to false for an instant change instead.
-# Never affects WorldGuard regions, automatic temporary-size expiration, or
+# Smooth size transition for /sizechange set, reset and clear (~0.8s, ease-out). Set to false for an instant change instead.
+# Never affects regions, automatic temporary-size expiration, or
 # the size restored on join — those always stay instant.
 ANIMATION:
   ENABLED: true
@@ -41,7 +54,7 @@ EFFECTS:
     # shapes below: FLAME, SOUL_FIRE_FLAME, END_ROD, ELECTRIC_SPARK, GLOW,
     # HAPPY_VILLAGER, WAX_ON, DUST (glows cyan). POOF/CLOUD look faint.
     NAME: "FLAME"
-    # Shape the particles are drawn in. Pick it in-game from /sizechange config.
+    # Shape the particles are drawn in..
     #   HELIX - full double spiral spinning around the player (default)
     #   AURA  - stacked rings rising and pulsing outward, then closing in
     #   BURST - the old one-shot puff
@@ -57,31 +70,25 @@ EFFECTS:
 # lands, neither gets tagged (a tag already running is not cancelled by walking
 # into one). Players with sizechange.bypass are never tagged.
 COMBAT:
-  ENABLED: true
   DURATION: 15            # seconds
   SIZE: 1.0               # forced size while in combat (0.0625 - 16.0)
-  EXCLUDED-REGIONS: []    # WorldGuard region ids where PvP does NOT start a tag
+  EXCLUDED-REGIONS: []    # region names where PvP does NOT start a tag
   # Each output is independent — turn any of them off on its own.
   DISPLAY:
     ACTIONBAR: true
     BOSSBAR: true
     CHAT: true
   BOSSBAR:
-    COLOR: "RED"          # PINK, BLUE, RED, GREEN, YELLOW, PURPLE, WHITE
+    COLOR: "YELLOW"       # PINK, BLUE, RED, GREEN, YELLOW, PURPLE, WHITE
     OVERLAY: "NOTCHED_10" # PROGRESS, NOTCHED_6, NOTCHED_10, NOTCHED_12, NOTCHED_20
 
-# Optional, fully independent feature — nothing to do with the size system above.
-# Apply extra Minecraft attribute modifiers (movement speed, attack damage, max
-# health, knockback resistance, ...) to a player, either permanently (persisted,
-# re-applied on join) or for a limited time (auto-removed on expiry) — the same
-# permanent/temporary split the size system uses. Manage it in-game with
-# /sizechange attribute ... (permanent set|clear, temporary set|clear|extend,
-# clearall, view). Turn ENABLED off and every subcommand is refused and all
-# modifiers are stripped from online players.
+# Attribute modifiers (speed, health, ...) given with older versions of the plugin.
+# There is no command for them any more. The ones already saved keep working, and
+# timed ones still end. Set ENABLED to false to take them off every player.
 ATTRIBUTES:
   ENABLED: true
 
-  # Which attributes staff may modify, by short name (movement_speed) or full key
+  # Which attributes are accepted, by short name (movement_speed) or full key
   # (minecraft:movement_speed). An EMPTY list means "every supported attribute".
   # "scale" is ALWAYS blocked here — the size system owns it.
   # Note: lowering max_health below a player's current health is clamped by
@@ -109,30 +116,35 @@ ATTRIBUTES:
   MIN-AMOUNT: -1024.0
   MAX-AMOUNT: 1024.0
 
-# List of WorldGuard region names. While a player is standing inside any of
+# Regions. The plugin has its own (/sizechange wand),
+# saved in regions.yml, and they always work. WORLDGUARD says whether WorldGuard's
+# regions count too; it does nothing when WorldGuard is not installed. To leave
+# WorldGuard, bring over the ones you want with /sizechange region import <names>.
+# An own region replaces WorldGuard's region of the same name in the same world.
+# If regions overlap, the highest priority that has a size wins.
+REGIONS:
+  WORLDGUARD: true
+
+# List of region names, own or WorldGuard's. While a player is standing inside any of
 # these, their size is forced to 1.0 (normal), overriding both their
 # permanent size and any active temporary size — neither is lost, just
 # hidden until they leave the region. Manage this list in-game with
-# /sizechange config instead of editing it by hand if you'd rather not
+# /sizechange instead of editing it by hand if you'd rather not
 # restart/reload manually.
-DENY-REGION:
-  - "red"
-  - "blue"
+DENY-REGION: []
 
-# Map of WorldGuard region name -> forced size, applied the same way as
+# Map of region name -> forced size, applied the same way as
 # DENY-REGION above (visual-only while inside, restored on exit, never
 # written to the database) but with a specific size per region instead of
-# always 1.0. Also manageable in-game via /sizechange config.
-SIZE-REGION:
-  green: 0.1
-  yellow: 2.0
+# always 1.0. Also manageable in-game via /sizechange.
+SIZE-REGION: {}
 
 # List of world names. While a player is in any of these worlds their size is
 # forced to 1.0 (normal) — exactly like DENY-REGION, but for a whole world:
 # visual-only, the real permanent/temporary size is hidden (never lost, never
 # written to the database) and restored on leaving the world. A DENY-REGION /
 # SIZE-REGION the player is standing in always takes precedence over the world.
-# Manage this list in-game with /sizechange config instead of editing by hand.
+# Manage this list in-game with /sizechange instead of editing by hand.
 # Example:
 #   DENY-WORLD:
 #     - "world_nether"
@@ -140,7 +152,7 @@ DENY-WORLD: []
 
 # Map of world name -> forced size, applied the same way as DENY-WORLD above but
 # with a specific size per world instead of always 1.0. Regions still take
-# precedence. Also manageable in-game via /sizechange config.
+# precedence. Also manageable in-game via /sizechange.
 # Example:
 #   SIZE-WORLD:
 #     world_the_end: 0.5

@@ -1,6 +1,6 @@
 # 🎮 SizeChange
 
-Change any player's size on the fly — permanently or for a set duration — with full WorldGuard region and per-world control and database persistence. Built on Paper's native `Attribute.SCALE`, so there's no resource pack or client mod required.
+Change any player's size on the fly — permanently or for a set duration — with region and per-world control (its own regions, WorldGuard's, or both) and database persistence. Built on Paper's native `Attribute.SCALE`, so there's no resource pack or client mod required.
 
 ---
 
@@ -19,11 +19,13 @@ Change any player's size on the fly — permanently or for a set duration — wi
 ### 📏 Dynamic Player Scaling
 - Change player size from **0.0625x to 16x**, no reconnect required
 - **Permanent** sizes persist across sessions; **temporary** sizes auto-revert when they expire
-- Commanded size changes (`set`/`reset`/`temporary set`/`temporary clear`) **smoothly animate** over ~0.8s with an ease-out curve instead of snapping instantly, with a configurable **sound + particle** on every change — toggle either one off, and pick your own sound/particle, via `ANIMATION`/`EFFECTS` in `setting.yml`; region-driven and automatic changes always stay instant and silent either way, so neither ever adds recurring cost
+- Commanded size changes (`set`, `reset`, `clear`) **smoothly animate** over ~0.8s with an ease-out curve instead of snapping instantly, with a configurable **sound + particle** on every change — toggle either one off, and pick your own sound/particle, via `ANIMATION`/`EFFECTS` in `setting.yml`; region-driven and automatic changes always stay instant and silent either way, so neither ever adds recurring cost
 - Two drawn **particle animations** — `HELIX` (twin strands spiralling up the player) and `AURA` (rings rising and pulsing outward) — that scale with the player's size and follow them as they move, plus the classic one-shot `BURST`. Style and length are picked from the config GUI
 - Runs on vanilla `Attribute.SCALE` — nothing to install client-side
 
-### 🗺️ WorldGuard Region & World Control
+### 🗺️ Region & World Control
+- **Own region system** — mark two corners, name it, done. No other plugin needed
+- **WorldGuard, optional** — use its regions too, switch it on or off live, or **import** the ones you want and stop depending on it
 - **DENY-REGION** — forces everyone back to normal size (1.0x) while inside
 - **SIZE-REGION** — forces a specific size per region
 - **DENY-WORLD** / **SIZE-WORLD** — same, but for a whole world; a region the player stands in takes precedence
@@ -38,19 +40,22 @@ Change any player's size on the fly — permanently or for a set duration — wi
 ### 💾 Flexible Database
 - **SQLite** by default — zero setup, ideal for most servers
 - **MongoDB** support for networks and multi-server setups
-- All required libraries (Gson, SQLite JDBC, MongoDB driver) are fetched automatically by Paper's library loader — nothing to shade into the jar
+- No libraries to install: Gson and SQLite ship with the server, and the MongoDB driver is downloaded at startup only if you select MongoDB
 
 ### ⚡ Performance
 - Fully asynchronous database reads/writes — no main-thread I/O
-- Dirty-tracking auto-save every 5 minutes (only changed players are written)
+- Changes are saved the moment they happen, and failed writes are retried — no periodic scan of all players
+- One lightweight task for the whole plugin instead of one per player
+- Folia-native scheduling: each player is handled on their own region thread
 - Temporary sizes and their expirations survive server restarts
 - Thread-safe caches throughout
 
 ### 🛠️ Admin Experience
-- Brigadier-powered command with tab completion for player names and durations
-- `/sizechange list` opens a **paginated GUI** with player heads (real skins) instead of a wall of text — hover a head to see that player's permanent/temporary size and time remaining
-- `/sizechange config` opens an **in-game editor**: add/remove `DENY-REGION`/`SIZE-REGION`/`DENY-WORLD`/`SIZE-WORLD` entries by chat, and tweak the **Combat** and **Effects** settings (toggles, boss-bar colour/overlay, durations, sound/particle names) right in the GUI — no YAML editing or `/sizechange reload`
-- Both GUIs are **100% configurable** via `menu.yml` — title, size, fill item, navigation slots/materials, and every item's name/lore template, all editable, no code required
+- Brigadier-powered command with tab completion everywhere and clickable replies
+- **One command, one menu:** `/sizechange`. Click a player, region or world, click a size, done — nothing to save, no YAML, no reload
+- **Modules:** players, regions, worlds, combat, effects. Right click turns a module on or off (all but players)
+- Making a region takes no commands to remember: *New region*, click two corners, type a name, choose the size
+- Every menu is configurable in `menu.yml` — title, rows, frame, slots, materials, names and lore
 - Fully customizable messages — MiniMessage tags, hex colors (`&#RRGGBB`), and legacy `&`/`§` codes all supported
 - A ready-to-copy **DeluxeMenus template** (`deluxemenu_template.yml`, generated on first run) — a self-service size picker players can open themselves, no permissions needed (requires the separate, optional DeluxeMenus plugin)
 - **PlaceholderAPI** support (optional, auto-registers) — `%sizechange_size%`, `%sizechange_temporary_remaining%`, `%sizechange_override_active%`, … for scoreboards, tab and holograms
@@ -59,23 +64,47 @@ Change any player's size on the fly — permanently or for a set duration — wi
 
 ## 📋 Commands
 
-Root command: **`/sizechange`** (no aliases).
+The only command is **`/sizechange`**. Everything has tab completion, an
+unfinished command answers with its usage, and most replies have a clickable next step.
 
 | Command | Description | Permission |
 |---|---|---|
-| `/sizechange` | Show help | `sizechange.help` |
-| `/sizechange permanent set <player> <size>` | Set a permanent size (`0.0625`–`16.0`) | `sizechange.permanent.set` |
-| `/sizechange permanent reset <player>` | Reset the permanent size back to normal (`1.0`) | `sizechange.permanent.reset` |
-| `/sizechange temporary set <player> <size> <duration>` | Apply a temporary size | `sizechange.temporary.set` |
-| `/sizechange temporary clear <player>` | Cancel an active temporary size | `sizechange.temporary.clear` |
-| `/sizechange temporary extend <player> <duration>` | Add time to an active temporary size | `sizechange.temporary.extend` |
-| `/sizechange combat check\|clear <player>` | Inspect or remove a PvP combat tag | `sizechange.combat.check` / `.clear` |
-| `/sizechange view <player>` | View current permanent + temporary size in one reply | `sizechange.view` |
-| `/sizechange list` | Open the paginated GUI of online players | `sizechange.list` |
-| `/sizechange info` | Plugin diagnostics (version, database, active temporaries) | `sizechange.info` |
-| `/sizechange config` | Open the GUI to add/remove region and world overrides (DENY/SIZE) | `sizechange.config` |
-| `/sizechange reload` | Reload config, messages, menu, regions and worlds | `sizechange.reload` |
-| — | Ignore DENY / SIZE region and world enforcement | `sizechange.bypass` |
+| `/sizechange` | The menu, with everything | `sizechange.config` (only the players: `sizechange.list`) |
+| `/sizechange set <player> <size> [duration]` | Set a size (`0.0625`–`16.0`), for ever or for a while | `sizechange.permanent.set` / `sizechange.temporary.set` |
+| `/sizechange reset <player>` | Back to normal | `sizechange.permanent.reset` |
+| `/sizechange wand` | Mark the two corners of a new region | `sizechange.region` |
+| `/sizechange create [name]` | Create it; asks for the name if you leave it out | `sizechange.region` |
+| `/sizechange reload` | Reload every file | `sizechange.reload` |
+| — | Ignore region and world sizes, and combat tags | `sizechange.bypass` |
+
+All of them also need `sizechange.help`, the permission for `/sizechange` itself.
+
+**Advanced commands.** The console always has these; players only with `COMMANDS.ADVANCED: true` in `setting.yml`:
+`extend <player> <duration>`, `clear <player>` (temporary size), `view <player>`, `combat <check|clear> <player>`, `info`
+and `region ...`. The older long forms (`permanent set`, `temporary clear`, ...) still work from the console.
+
+### 🗺️ Regions
+
+1. `/sizechange` → Regions → **New region** (or `/sizechange wand`)
+2. Left click one corner, right click the other
+3. Click **[Create region]** in chat and type a name (**[Full height]** first, if you want it from bottom to top)
+4. Choose the size
+
+The rest are advanced commands, see above:
+
+| Command | Description |
+|---|---|
+| `/sizechange region size <name> <size\|deny\|none>` | Change the size. Works for WorldGuard's regions too |
+| `/sizechange region redefine <name>` | Move it to the corners you have marked |
+| `/sizechange region priority <name> <number>` | If regions overlap, the highest one that has a size wins |
+| `/sizechange region delete <name>` | Delete, after a confirmation |
+| `/sizechange region info <name>` · `here` · `list [page]` | Look at them |
+| `/sizechange region import <names...\|*>` | Copy the regions you choose, or all, from WorldGuard |
+| `/sizechange region worldguard <on\|off>` | Whether WorldGuard's regions count |
+
+**Leaving WorldGuard:** `/sizechange region import spawn arena`, then `/sizechange region worldguard off`. Boxes and polygons are copied with
+their priority and keep the size they had. WorldGuard's originals are never modified, so its protection flags keep
+working. An imported region replaces the original for sizes only; importing it again never overwrites your changes.
 
 Duration formats: `s` (seconds), `m` (minutes), `h` (hours), `d` (days) — e.g. `30s`, `5m`, `2h`, `1d`.
 
@@ -83,10 +112,10 @@ Duration formats: `s` (seconds), `m` (minutes), `h` (hours), `d` (days) — e.g.
 
 ## ⚙️ Requirements
 
-- **Minecraft:** 1.21.4
-- **Server:** Paper (or Paper-based forks, e.g. Purpur) — not Spigot
-- **Java:** 21+
-- **WorldGuard:** 7.0.7+ and WorldEdit 7.3+ (required, must load before this plugin)
+- **Minecraft:** 1.21.4 or newer, including 26.x — the same jar for every version
+- **Server:** Paper, Purpur, Pufferfish or Folia — not Spigot
+- **Java:** whatever your server needs (21 for 1.21.x, 25 for 26.x)
+- **WorldGuard + WorldEdit:** optional, only if you want to use or import its regions. Use the build made for your Minecraft version. On Folia, WorldGuard exists only for 1.21.11 and newer (7.0.16+, experimental)
 - **Database:** none required by default (SQLite); MongoDB 4.0+ only if you opt into it
 - **PlaceholderAPI:** optional — the expansion registers itself when it's installed
 
@@ -96,7 +125,7 @@ Duration formats: `s` (seconds), `m` (minutes), `h` (hours), `d` (days) — e.g.
 
 1. Download `SizeChange.jar`
 2. Drop it into your `plugins/` folder
-3. Make sure **WorldGuard** and **WorldEdit** are installed
+3. *(Optional)* Install **WorldGuard** and **WorldEdit** if you want to use or import their regions
 4. Start the server once to generate `setting.yml`, `message.yml`, `menu.yml`, and an optional `deluxemenu_template.yml`
 5. *(Optional)* Set `DATABASE.TYPE` to `MONGODB` in `setting.yml` if you're running a network
 6. Restart or `/sizechange reload`

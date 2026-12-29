@@ -1,24 +1,23 @@
 package dev.anhuar.listener;
 
+import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
 import dev.anhuar.SizeChange;
-import dev.anhuar.handler.DenyRegionHandler;
 import dev.anhuar.manager.PlayerDataManager;
-import dev.anhuar.manager.SizeManager;
-import dev.anhuar.manager.TemporarySizeManager;
 import dev.anhuar.model.PlayerData;
-import dev.anhuar.model.TemporarySizeData;
 import dev.anhuar.util.MessageUtil;
+import dev.anhuar.util.Tasks;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
-import java.util.UUID;
-
 public class PlayerListener implements Listener {
+
+    // Gives WorldGuard time to finish the player's region setup after a join.
+    // Checking at once was found to sometimes miss the region they stand in.
+    private static final long JOIN_REGION_CHECK_TICKS = 60L;
 
     private final SizeChange plugin;
 
@@ -28,115 +27,58 @@ public class PlayerListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerJoin(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
-        PlayerDataManager dataManager = plugin.getManagerHandler().getPlayerDataManager();
-        SizeManager sizeManager = plugin.getManagerHandler().getSizeManager();
-        TemporarySizeManager tempManager = plugin.getManagerHandler().getTemporarySizeManager();
-
-        dataManager.getOrCreatePlayerData(player).thenAccept(playerData -> {
-            if (!player.isOnline() || playerData == null) return;
-
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (!player.isOnline()) return;
-
-                if (playerData.hasTemporarySize()) {
-                    long remainingTime = playerData.getTemporaryExpiration() - System.currentTimeMillis();
-
-                    if (remainingTime > 0) {
-                        tempManager.setTemporarySize(
-                                player,
-                                playerData.getTemporarySize(),
-                                playerData.getSize(),
-                                remainingTime,
-                                false
-                        );
-                        MessageUtil.sendMessage(player, "temp-size-restored",
-                                new MessageUtil.PlaceholderBuilder()
-                                        .add("size", playerData.getTemporarySize())
-                                        .build());
-                    } else {
-                        sizeManager.setSize(player, playerData.getSize());
-                        playerData.clearTemporarySize();
-                        dataManager.getDatabase().savePlayer(playerData)
-                                .thenRun(() -> dataManager.markSaved(player.getUniqueId(), playerData.getSize(), null));
-                    }
-                } else {
-                    sizeManager.setSize(player, playerData.getSize());
-                }
-
-                // Independent optional feature — loads and re-applies the player's
-                // attribute modifiers from the database (does its own async read +
-                // main-thread apply).
-                plugin.getManagerHandler().getAttributeModifierManager().handleJoin(player);
-
-                // IMPORTANT: 60L = 3 seconds. This delay is intentional, not
-                // arbitrary padding — it gives WorldGuard time to finish setting up
-                // the player's region session after join before this queries it.
-                // Applying the region size immediately on join was found to
-                // sometimes miss the region the player is actually standing in.
-                plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-                    if (player.isOnline()) {
-                        DenyRegionHandler.applyOverrideIfApplicable(player);
-                    }
-                }, 60L);
-            });
-        });
+        loadPlayer(event.getPlayer());
     }
 
-    // A world change fires no WorldGuard boundary event, so DENY-WORLD /
-    // SIZE-WORLD enforcement (and the set of applicable regions) has to be
-    // recomputed here. One tick's grace lets the teleport's own position/region
-    // bookkeeping — and any WorldGuard boundary event for the same move — settle
-    // first, so recomputeOverride reads the final destination state.
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
-        Player player = event.getPlayer();
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            if (player.isOnline()) {
-                DenyRegionHandler.recomputeOverride(player);
+    // Also used for players already online when the plugin is enabled.
+    public void loadPlayer(Player player) {
+        plugin.getManagerHandler().getPlayerDataManager().load(player.getUniqueId()).whenComplete((stored, error) -> {
+            if (error != null) {
+                plugin.getLogger().warning("Could not load data of " + player.getName()
+                        + ", their size will not change or be saved until they rejoin: " + error.getMessage());
+                return;
             }
-        }, 2L);
+            Tasks.run(plugin, player, () -> applyLoaded(player, stored));
+        });
+        plugin.getManagerHandler().getAttributeModifierManager().handleJoin(player);
+    }
+
+    private void applyLoaded(Player player, PlayerData stored) {
+        var managers = plugin.getManagerHandler();
+        PlayerDataManager data = managers.getPlayerDataManager();
+
+        boolean hasTemporary = stored != null && stored.hasTemporarySize();
+        if (hasTemporary) {
+            managers.getTemporarySizeManager().restore(player.getUniqueId(), stored.getTemporarySize(),
+                    stored.getSize(), stored.getTemporaryExpiration());
+        }
+        data.openSession(player, stored);
+        managers.getOverrideManager().refresh(player, false);
+
+        if (hasTemporary) {
+            MessageUtil.sendMessage(player, "temp-size-restored",
+                    MessageUtil.placeholder("size", String.valueOf(stored.getTemporarySize())));
+        }
+        Tasks.later(plugin, player, JOIN_REGION_CHECK_TICKS,
+                () -> managers.getOverrideManager().refresh(player, false));
+    }
+
+    // Covers both respawning and changing world. PlayerChangedWorldEvent is not
+    // an option: Folia never fires it. The short delay lets the teleport settle.
+    @EventHandler
+    public void onAddToWorld(EntityAddToWorldEvent event) {
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        Tasks.later(plugin, player, 2L, () -> {
+            var managers = plugin.getManagerHandler();
+            managers.getOverrideManager().refresh(player, false);
+            managers.getAttributeModifierManager().applyMissing(player);
+        });
     }
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
-        PlayerDataManager dataManager = plugin.getManagerHandler().getPlayerDataManager();
-        SizeManager sizeManager = plugin.getManagerHandler().getSizeManager();
-        TemporarySizeManager tempManager = plugin.getManagerHandler().getTemporarySizeManager();
-
-        UUID uuid = player.getUniqueId();
-
-        plugin.getManagerHandler().getSizeAnimator().cancel(uuid);
-
-        // IMPORTANT: cache eviction is chained onto the save rather than called
-        // straight after it. The save is asynchronous and writes the player into the
-        // DB cache as part of its work — evicting eagerly could run before that
-        // write and leave the stale entry behind, which is exactly what this is
-        // meant to prevent.
-        if (tempManager.hasTemporarySize(uuid)) {
-            // The active temp's own fields are authoritative here — no need to guess
-            // at a "current visual" value, which would be the region's forced size
-            // if the player is disconnecting while inside one.
-            TemporarySizeData tempData = tempManager.getTemporarySize(uuid);
-
-            PlayerData playerData = new PlayerData(uuid, player.getName(), tempData.getOriginalSize());
-            playerData.setTemporarySize(tempData.getTemporarySize(), tempData.getExpirationTime());
-
-            dataManager.getDatabase().savePlayer(playerData)
-                    .thenRun(() -> dataManager.getDatabase().evictFromCache(uuid));
-        } else {
-            double sizeToSave = DenyRegionHandler.hasVisualOverride(uuid)
-                    ? dataManager.getLastKnownPermanent(uuid, sizeManager.getSize(player))
-                    : sizeManager.getSize(player);
-
-            dataManager.savePlayerSize(uuid, player.getName(), sizeToSave)
-                    .thenRun(() -> dataManager.getDatabase().evictFromCache(uuid));
-        }
-
-        plugin.getManagerHandler().getCombatTagManager().handleQuit(uuid);
-        plugin.getManagerHandler().getAttributeModifierManager().handleQuit(uuid);
-        DenyRegionHandler.cleanupPlayerCache(uuid);
-        dataManager.clearPlayerCache(uuid);
+        plugin.getManagerHandler().handleQuit(event.getPlayer());
     }
 }
